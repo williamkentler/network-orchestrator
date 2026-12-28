@@ -1,6 +1,6 @@
 # Architecture & Roadmap
 
-This document defines the Day-1 architectural commitments and phased roadmap for **`network-orchestrator`**. It incorporates lessons from both Home Assistant's integration ecosystem and real-world network automation systems (NetBox/Nautobot, NAPALM, OpenWISP, Cisco NSO).
+This document defines the Day-1 architectural commitments and phased roadmap for **`network-orchestrator`**. It incorporates lessons from both Home Assistant's integration ecosystem and real-world network automation systems (NetBox/Nautobot, NAPALM, OpenWISP, Cisco NSO), sized to the hardware and development constraints in [requirements.md](requirements.md) (Python 3.11+ `FastAPI` + `asyncio` + embedded `SQLite` on Raspberry Pi 3–class hardware).
 
 ---
 
@@ -73,8 +73,12 @@ Rather than maintaining a massive, brittle static database of router models, eac
 - **DAG Execution Planner:** Computes dependency-safe execution order (e.g., gateway/switch VLAN verification before AP SSID broadcast; rolling one-AP-at-a-time Wi-Fi updates) and classifies actions as **automated (Tier 1)** or **guided manual checklist (Tier 2/3)**.
 - **Management-Path Guard:** Tracks the live control path (`Orchestrator → Switch Port → Gateway → Target`). Plans touching that path trigger a high-severity lockout warning, require native rollback timers (`uci apply` + `confirm`, `commit-confirmed`) where available, and are blocked during protected live-event windows.
 
-### 6. Isolated RPC Driver Boundary & Driver Quality Scale
-Drivers run behind a typed, versioned RPC plugin boundary (preventing driver crashes or blocking I/O from destabilising the core) and are graded on a machine-checked **Driver Quality Scale**:
+### 6. Hybrid Driver Isolation Boundary & Driver Quality Scale
+All drivers implement the same strictly decoupled typed interface and run in one of two deployment modes without changing driver code:
+- **In-process async mode** for Core Tier-1 drivers on constrained hosts (keeping steady-state RAM < 100–130 MB on a 1 GB Raspberry Pi 3).
+- **Out-of-process RPC sidecar mode** for untrusted/experimental external community plugins (preventing driver crashes or blocking I/O from destabilising the core) or larger multi-container deployments.
+
+Every driver is graded on a machine-checked **Driver Quality Scale**:
 
 | Quality Tier | Requirements |
 | :--- | :--- |
@@ -99,14 +103,15 @@ Drivers run behind a typed, versioned RPC plugin boundary (preventing driver cra
 
 ## Phased Roadmap
 
-### `v0.1` — Observed Digital Twin, Capability Probing & Bottleneck MVP
-**Goal:** Deliver immediate read-only visibility and hardware bottleneck analysis on a single lightweight container (Raspberry Pi / Linux).
-- Unified `SITE_DIR` schema + 3-tier identity + 3 separated storage planes
+### `v0.1` — Observed Digital Twin, Capability Probing, Flight Recorder & Diagnostic MCP
+**Goal:** Deliver immediate read-only visibility, hardware bottleneck analysis, and live-dev diagnostics on a single lightweight container (Raspberry Pi 3 / Linux).
+- Python (`FastAPI` + `asyncio` + `SQLite` WAL) core with unified `SITE_DIR` schema, 3-tier identity, and 3 separated storage planes
 - Directed Topology & Power Graph (`managed_by`, `uplink_via`, `powered_by`)
-- Core RPC driver interface + `DataUpdateCoordinator` batching + redacted diagnostics
+- Core driver interface + `DataUpdateCoordinator` batching + 3-tier **Black-Box Flight Recorder** (fault snapshots, RAM-buffered batched telemetry, redacted fixture export)
 - Initial Core drivers: **TP-Link Omada Open API (read + probe)**, **Generic Ping/HTTP/SNMP**, **NUT UPS**, **External Heartbeat**
-- **Capability & Bottleneck Explorer:** Runtime capability probing, root-cause segmentation view, and limiting-hardware advisories
-- Anonymized `examples/campus-site/` reference configuration
+- **Capability & Bottleneck Explorer:** Runtime capability probing, root-cause segmentation view, honest assurance badges (`Verified` / `Inferred` / `Best-Effort`), "Since Last Visit" summary, and limiting-hardware advisories
+- **Read-Only Diagnostic MCP server** (bound strictly to Tailscale + bearer token) & `--read-only` Shadow / Dev-Laptop mode
+- Health-checked container update/rollback workflow + anonymized `examples/campus-site/` reference configuration
 
 ### `v0.2` — Operator Dashboard, Repairs & Safe Operational Actions
 **Goal:** Empower intermediate operators/volunteers with safe day-2 workflows and blast-radius protection.
@@ -123,9 +128,9 @@ Drivers run behind a typed, versioned RPC plugin boundary (preventing driver cra
 - **Hybrid Execution Plans:** Automated staged apply for Tier-1 devices paired with deterministic manual checklists + probe verification for Tier-2/3 devices
 - Event-driven YAML automations (UPS mains-loss alerts, WAN failover verification, bounded non-core power recovery)
 
-### `v0.4` — Open-Source Plugin Ecosystem & AI Tooling
+### `v0.4` — Open-Source Plugin Ecosystem & Extended Adapters
 **Goal:** Polish for broader community adoption and extensibility.
-- Versioned **External Driver SDK** + Quality Scale CI validator (enabling safe out-of-core community plugins for consumer/legacy hardware)
+- Versioned **External Out-of-Process Driver SDK** + Quality Scale CI validator (enabling safe out-of-core community plugins for consumer/legacy hardware)
 - Additional Core adapters (**Netgear AV / Engage** read-only, **Ubiquiti UniFi**, **MikroTik REST**, **FRITZ!Box TR-064**)
-- Optional **read-only MCP server** for AI-assisted audits, bottleneck reviews, and guided troubleshooting
+- Guardrailed write-capable MCP actions (opt-in, outside protected windows, with explicit human confirmation)
 - Interactive demo/mock mode and polished self-hosting documentation

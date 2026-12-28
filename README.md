@@ -7,7 +7,8 @@
 ## Documentation
 
 - [Aims & Design Principles](docs/aims-and-principles.md) — Vision, hybrid-network problem statement, core principles, functional aims, and explicit non-goals
-- [Architecture & Roadmap](docs/architecture-and-roadmap.md) — Observed Digital Twin, 3-tier identity, runtime capability probing & bottleneck surfacing, RPC driver quality tiers, and phased milestones (`v0.1`–`v0.4`)
+- [Architecture & Roadmap](docs/architecture-and-roadmap.md) — Observed Digital Twin, 3-tier identity, runtime capability probing & bottleneck surfacing, driver quality tiers, and phased milestones (`v0.1`–`v0.4`)
+- [Development & Runtime Requirements](docs/requirements.md) — Raspberry Pi 3 hardware envelope, Python stack, 3-tier black-box diagnostics, rapid update/rollback workflow, and Tailscale MCP design
 
 ## Status
 
