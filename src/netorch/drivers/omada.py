@@ -14,6 +14,7 @@ Encodes real-world Omada Open API mechanics verified against TP-Link documentati
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import httpx
@@ -34,6 +35,31 @@ from .base import BaseDriver, DriverObservationResult
 
 OMADA_TOKEN_EXPIRED_CODE = -44112
 OMADA_RATE_LIMIT_CODE = -7132
+
+_UPTIME_DAYS_RE = re.compile(r"(\d+)\s*day", re.IGNORECASE)
+_UPTIME_HOURS_RE = re.compile(r"(\d+)\s*h", re.IGNORECASE)
+_UPTIME_MINS_RE = re.compile(r"(\d+)\s*m", re.IGNORECASE)
+_UPTIME_SECS_RE = re.compile(r"(\d+)\s*s", re.IGNORECASE)
+
+
+def parse_omada_uptime(raw: Any) -> int | None:
+    """Parse Omada uptime values (int seconds or strings like '50day(s) 9h 40m 15s')."""
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if text.isdigit():
+        return int(text)
+    days = int(m.group(1)) if (m := _UPTIME_DAYS_RE.search(text)) else 0
+    hours = int(m.group(1)) if (m := _UPTIME_HOURS_RE.search(text)) else 0
+    mins = int(m.group(1)) if (m := _UPTIME_MINS_RE.search(text)) else 0
+    secs = int(m.group(1)) if (m := _UPTIME_SECS_RE.search(text)) else 0
+    if days or hours or mins or secs:
+        return days * 86400 + hours * 3600 + mins * 60 + secs
+    return None
 
 
 class OmadaApiError(RuntimeError):
@@ -308,6 +334,7 @@ class OmadaOpenApiDriver(BaseDriver):
         site_id: str = "",
         site_name: str = "",
         verify_tls: bool = False,
+        include_raw: bool = False,
     ) -> dict[str, Any]:
         """Interactive diagnostic probe used by ``netorch omada-probe``."""
         should_close = self._injected_client is None
@@ -350,33 +377,38 @@ class OmadaOpenApiDriver(BaseDriver):
                 api_key=api_key,
                 path=f"/openapi/v1/{omadac_id}/sites/{resolved_site_id}/clients",
             )
-            return redact_data(
-                {
-                    "ok": True,
-                    "omadac_id": omadac_id,
-                    "resolved_site_id": resolved_site_id,
-                    "sites": [
-                        {"siteId": s.get("siteId") or s.get("id"), "name": s.get("name")}
-                        for s in sites
-                    ],
-                    "device_count": len(devices),
-                    "devices": [
-                        {
-                            "name": d.get("name"),
-                            "model": d.get("model"),
-                            "mac": d.get("mac"),
-                            "ip": d.get("ip"),
-                            "status": d.get("status"),
-                            "firmware": d.get("firmwareVersion"),
-                            "uptime": d.get("uptimeLong") or d.get("uptime"),
-                            "clients": d.get("clientNum"),
-                            "poe_watts": d.get("poeWatts"),
-                        }
-                        for d in devices
-                    ],
-                    "client_count": len(clients),
-                }
-            )
+            summary: dict[str, Any] = {
+                "ok": True,
+                "omadac_id": omadac_id,
+                "resolved_site_id": resolved_site_id,
+                "sites": [
+                    {"siteId": s.get("siteId") or s.get("id"), "name": s.get("name")}
+                    for s in sites
+                ],
+                "device_count": len(devices),
+                "devices": [
+                    {
+                        "name": d.get("name"),
+                        "model": d.get("model"),
+                        "mac": d.get("mac"),
+                        "ip": d.get("ip"),
+                        "status": d.get("status"),
+                        "firmware": d.get("firmwareVersion"),
+                        "uptime": d.get("uptimeLong") or d.get("uptime"),
+                        "uptime_seconds": parse_omada_uptime(
+                            d.get("uptimeLong") if d.get("uptimeLong") is not None else d.get("uptime")
+                        ),
+                        "clients": d.get("clientNum") if d.get("clientNum") is not None else d.get("userNum"),
+                        "poe_watts": d.get("poeWatts") if d.get("poeWatts") is not None else d.get("poePower"),
+                    }
+                    for d in devices
+                ],
+                "client_count": len(clients),
+            }
+            if include_raw:
+                summary["raw_devices_sample"] = devices[:2]
+                summary["raw_clients_sample"] = clients[:2]
+            return redact_data(summary)
         finally:
             if should_close:
                 await client.aclose()
@@ -591,6 +623,15 @@ class OmadaOpenApiDriver(BaseDriver):
                 # Do not fail core device observation if client endpoint returns an error
                 pass
 
+            # Count active clients per AP/switch MAC from /clients (works even when /devices omits clientNum)
+            client_counts_by_parent_mac: dict[str, int] = {}
+            for c in raw_clients:
+                for key in ("apMac", "switchMac", "gatewayMac"):
+                    pmac = c.get(key)
+                    if pmac:
+                        norm = str(pmac).upper().replace("-", ":")
+                        client_counts_by_parent_mac[norm] = client_counts_by_parent_mac.get(norm, 0) + 1
+
             by_mac: dict[str, dict[str, Any]] = {
                 str(d.get("mac", "")).upper().replace("-", ":"): d for d in raw_devices
             }
@@ -625,20 +666,37 @@ class OmadaOpenApiDriver(BaseDriver):
 
                 raw_status = matched.get("status")
                 status = "up" if raw_status == 1 else ("down" if raw_status == 0 else "degraded")
-                uptime = matched.get("uptimeLong") or matched.get("uptime")
-                uptime_int = int(uptime) if isinstance(uptime, (int, float)) else None
+                uptime_raw = (
+                    matched.get("uptimeLong")
+                    if matched.get("uptimeLong") is not None
+                    else matched.get("uptime")
+                )
+                uptime_int = parse_omada_uptime(uptime_raw)
+                reported_clients = (
+                    matched.get("clientNum")
+                    if matched.get("clientNum") is not None
+                    else matched.get("userNum")
+                )
+                if reported_clients is None and mac:
+                    reported_clients = client_counts_by_parent_mac.get(mac, 0)
+                poe_val = (
+                    matched.get("poeWatts")
+                    if matched.get("poeWatts") is not None
+                    else matched.get("poePower")
+                )
                 observations.append(
                     DeviceObservation(
                         role_id=child.identity.role_id,
                         status=status,
                         assurance=AssuranceLevel.VERIFIED,
                         uptime_seconds=uptime_int,
-                        client_count=matched.get("clientNum"),
-                        poe_watts=matched.get("poeWatts"),
+                        client_count=int(reported_clients) if reported_clients is not None else None,
+                        poe_watts=float(poe_val) if isinstance(poe_val, (int, float)) else None,
                         metrics={
                             "firmware": matched.get("firmwareVersion"),
                             "model": matched.get("model"),
                             "ip": matched.get("ip"),
+                            "uptime_display": str(uptime_raw) if uptime_raw is not None else None,
                             "cpu_util": matched.get("cpuUtil"),
                             "mem_util": matched.get("memUtil"),
                         },

@@ -103,6 +103,12 @@ def main(argv: list[str] | None = None) -> None:
     p_omada.add_argument("--env-file", type=Path, default=None, help="Optional local .env file")
     p_omada.add_argument("--site-name", default="", help="Optional site name to match")
     p_omada.add_argument("--verify-tls", action="store_true", default=False)
+    p_omada.add_argument(
+        "--raw",
+        action="store_true",
+        default=False,
+        help="Include secret-scrubbed raw sample payloads from /devices and /clients",
+    )
 
     args = parser.parse_args(argv)
 
@@ -154,6 +160,7 @@ def main(argv: list[str] | None = None) -> None:
                 site_id=os.environ.get("OMADA_SITE_ID", ""),
                 site_name=args.site_name or os.environ.get("OMADA_SITE_NAME", ""),
                 verify_tls=args.verify_tls,
+                include_raw=args.raw,
             )
         )
         print(json.dumps(result, indent=2))

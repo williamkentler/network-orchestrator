@@ -7,6 +7,7 @@ import pytest
 
 from netorch.config import AppSettings, load_site_bundle
 from netorch.drivers import DriverRegistry, OmadaOpenApiDriver
+from netorch.drivers.omada import parse_omada_uptime
 from netorch.engine import OrchestratorCoordinator
 from netorch.models import DeviceIdentity, DeviceRole, DeviceSpec, DriverConfigSpec, HardwareAnchor
 from netorch.storage import FlightRecorder
@@ -177,3 +178,11 @@ async def test_omada_site_name_auto_discovery_and_client_listing() -> None:
         assert diag["resolved_site_id"] == "site-campus-42"
         assert diag["device_count"] == 1
         assert diag["client_count"] == 1
+
+
+def test_parse_omada_uptime_strings_and_ints() -> None:
+    assert parse_omada_uptime("50day(s) 9h 40m 15s") == 50 * 86400 + 9 * 3600 + 40 * 60 + 15
+    assert parse_omada_uptime("11day(s) 1h 21m 35s") == 11 * 86400 + 1 * 3600 + 21 * 60 + 35
+    assert parse_omada_uptime("45m 10s") == 45 * 60 + 10
+    assert parse_omada_uptime(3600) == 3600
+    assert parse_omada_uptime(None) is None
