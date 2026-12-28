@@ -1,0 +1,171 @@
+devices:
+  - identity:
+      role_id: wan-consumer-gateway
+      display_name: ISP Consumer Gateway
+      hardware:
+        model: Generic ISP Smart Gateway
+    role: gateway
+    domain: wan
+    location: building-a
+    management_ip: 10.10.0.1
+    operating_mode: router_with_ap
+    critical_tags: ["wan"]
+    driver:
+      name: ping_probe
+    capability_overrides:
+      routing.vlans:
+        level: none
+        assurance: best_effort
+        note: Consumer ISP firmware does not support 802.1Q VLAN routing
+      qos.upload_shaping:
+        level: none
+        assurance: best_effort
+        note: Observed high loaded-latency bufferbloat under upload saturation
+      dhcp.server:
+        level: read_only
+        assurance: best_effort
+        note: No documented local DHCP automation API
+      wlan.multi_ssid:
+        level: none
+        assurance: best_effort
+        note: Built-in AP cannot join centrally managed SSIDs
+      wan.multi_wan_failover:
+        level: none
+        assurance: best_effort
+
+  - identity:
+      role_id: edge-controller-pi
+      display_name: Controller & Orchestrator Host
+      hardware:
+        model: Raspberry Pi
+    role: controller
+    domain: it
+    location: building-a
+    management_ip: 10.10.0.10
+    critical_tags: ["management"]
+    driver:
+      name: omada
+      options:
+        base_url: "${OMADA_BASE_URL}"
+        omadac_id: "${OMADA_OMADAC_ID}"
+        site_id: "${OMADA_SITE_ID}"
+        client_id: "${OMADA_CLIENT_ID}"
+        client_secret: "${OMADA_CLIENT_SECRET}"
+        verify_tls: false
+
+  - identity:
+      role_id: sw-building-a
+      display_name: Building A Core PoE Switch
+      hardware:
+        model: Managed 24p PoE+ Switch (4x SFP)
+        mac_address: "AA:BB:CC:00:00:11"
+    role: core_switch
+    domain: it
+    location: building-a
+    management_ip: 10.10.0.21
+    managed_by: edge-controller-pi
+    critical_tags: ["core"]
+    driver:
+      name: omada
+
+  - identity:
+      role_id: ap-building-a
+      display_name: Building A Lounge AP
+      hardware:
+        model: Wi-Fi 6 Ceiling AP
+        mac_address: "AA:BB:CC:00:00:12"
+    role: access_point
+    domain: it
+    location: building-a
+    management_ip: 10.10.0.31
+    managed_by: edge-controller-pi
+    driver:
+      name: omada
+
+  - identity:
+      role_id: sw-building-b
+      display_name: Building B Distribution Switch
+      hardware:
+        model: Managed 24p Switch (4x SFP)
+        mac_address: "AA:BB:CC:00:00:21"
+    role: core_switch
+    domain: it
+    location: building-b
+    management_ip: 10.10.0.22
+    managed_by: edge-controller-pi
+    critical_tags: ["core"]
+    driver:
+      name: omada
+
+  - identity:
+      role_id: sw-stage-unmanaged
+      display_name: Stage Desk Unmanaged Switch
+      hardware:
+        model: Generic Unmanaged Switch
+    role: unmanaged_switch
+    domain: it
+    location: building-b
+    driver:
+      name: passive
+
+  - identity:
+      role_id: encoder-primary
+      display_name: Primary Livestream Encoder
+    role: critical_endpoint
+    domain: it
+    location: building-b
+    management_ip: 10.10.0.81
+    critical_tags: ["livestream"]
+    driver:
+      name: ping_probe
+
+links:
+  - link_id: link-wan-to-swa
+    downstream: sw-building-a
+    upstream: wan-consumer-gateway
+    medium: cat5e_cat6
+    upstream_port: LAN1
+    downstream_port: Port24
+
+  - link_id: link-ctrl-to-swa
+    downstream: edge-controller-pi
+    upstream: sw-building-a
+    medium: cat5e_cat6
+    upstream_port: Port21
+
+  - link_id: link-apa-to-swa
+    downstream: ap-building-a
+    upstream: sw-building-a
+    medium: cat5e_cat6
+
+  - link_id: link-swa-to-swb
+    downstream: sw-building-b
+    upstream: sw-building-a
+    medium: powerline
+    notes: Legacy mains Powerline bridge between buildings
+
+  - link_id: link-stage-to-swb
+    downstream: sw-stage-unmanaged
+    upstream: sw-building-b
+    medium: cat5e_cat6
+    upstream_port: Port5
+
+  - link_id: link-enc-to-stage
+    downstream: encoder-primary
+    upstream: sw-stage-unmanaged
+    medium: cat5e_cat6
+
+power_links:
+  - device: wan-consumer-gateway
+    powered_by: mains
+  - device: sw-building-a
+    powered_by: mains
+  - device: edge-controller-pi
+    powered_by: mains
+  - device: ap-building-a
+    powered_by: mains
+    poe_from: sw-building-a
+  - device: sw-building-b
+    powered_by: mains
+  - device: encoder-primary
+    powered_by: mains

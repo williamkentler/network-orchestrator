@@ -1,0 +1,25 @@
+services:
+  network-orchestrator:
+    build: .
+    image: ghcr.io/williamkentler/network-orchestrator:latest
+    container_name: network-orchestrator
+    restart: unless-stopped
+    # Host networking simplifies LAN ICMP/SNMP/NUT/Omada reachability on a Raspberry Pi
+    network_mode: host
+    env_file:
+      - ${SITE_ENV_FILE:-./examples/campus-site/.env.example}
+    environment:
+      - NETORCH_SITE_DIR=/site
+      - NETORCH_DATA_DIR=/data
+      - NETORCH_READ_ONLY=${NETORCH_READ_ONLY:-true}
+    volumes:
+      - ${SITE_DIR:-./examples/campus-site}:/site:ro
+      - netorch_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  netorch_data:

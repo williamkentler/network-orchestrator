@@ -20,6 +20,21 @@ secrets/
 !*.example
 !*.template
 
+# Python & build artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+data/
+*.db
+*.db-wal
+*.db-shm
+
 # OS & Editor artifacts
 .DS_Store
 Thumbs.db

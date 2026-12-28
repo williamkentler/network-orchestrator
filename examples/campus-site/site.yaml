@@ -1,0 +1,47 @@
+site_id: example-campus
+name: Example Hybrid Campus
+timezone: UTC
+orchestrator_host_role_id: edge-controller-pi
+
+protected_windows:
+  - name: Weekly Live Event
+    days: ["Sun"]
+    start_local: "08:00"
+    end_local: "13:00"
+    protected_tags: ["livestream", "real-time-audio"]
+
+goals:
+  - goal_id: goal-power-resilience
+    title: Power-Glitch Ride-Through & UPS Coverage
+    goal_type: power_resilience
+    scope_domains: ["it", "wan"]
+
+  - goal_id: goal-backbone
+    title: Reliable Inter-Building Backbone
+    goal_type: backbone_reliability
+    scope_domains: ["it"]
+
+  - goal_id: goal-vlan
+    title: Site-Wide 802.1Q VLAN Segmentation
+    goal_type: vlan_segmentation
+    scope_domains: ["it", "wan"]
+
+  - goal_id: goal-qos
+    title: Guaranteed Upload QoS & Low Loaded Latency
+    goal_type: wan_qos
+    scope_domains: ["it", "wan"]
+
+  - goal_id: goal-dhcp
+    title: Automated DHCP & Static Reservations
+    goal_type: automated_dhcp
+    scope_domains: ["it", "wan"]
+
+  - goal_id: goal-ssid
+    title: Unified Cross-Provider SSID Management
+    goal_type: cross_provider_ssid
+    scope_domains: ["it"]
+
+  - goal_id: goal-failover
+    title: Diverse Multi-WAN / Cellular Failover
+    goal_type: wan_failover
+    scope_domains: ["wan"]
