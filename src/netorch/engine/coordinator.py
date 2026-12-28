@@ -11,6 +11,7 @@ import httpx
 from ..config import AppSettings
 from ..drivers import DriverRegistry, NutUpsDriver, OmadaOpenApiDriver, PingProbeDriver
 from ..models import (
+    AssuranceLevel,
     BottleneckFinding,
     DeviceObservation,
     DeviceSpec,
@@ -123,6 +124,37 @@ class OrchestratorCoordinator:
 
             all_obs.extend(result.observations)
 
+        # Enrich non-Omada devices (e.g. endpoints, gateways) seen by MAC in controller client tables.
+        # Particularly helpful in Shadow Mode when direct LAN ICMP isn't routable.
+        clients_by_mac = {
+            str(c.get("mac")): c for c in self.active_clients() if c.get("mac") and c.get("active", True)
+        }
+        if clients_by_mac:
+            dev_map = self.bundle.device_map()
+            enriched: list[DeviceObservation] = []
+            for obs in all_obs:
+                dev = dev_map.get(obs.role_id)
+                mac = dev.identity.hardware.mac_address if dev else None
+                if mac and mac in clients_by_mac and (obs.status in ("unknown", "down") or obs.uptime_seconds is None):
+                    c = clients_by_mac[mac]
+                    uptime_s = c.get("uptime_seconds")
+                    obs = obs.model_copy(
+                        update={
+                            "status": "up" if obs.status in ("unknown", "down") else obs.status,
+                            "assurance": AssuranceLevel.VERIFIED,
+                            "uptime_seconds": int(uptime_s) if isinstance(uptime_s, int) else obs.uptime_seconds,
+                            "metrics": {
+                                **obs.metrics,
+                                "observed_via_controller_client": True,
+                                "switch_name": c.get("switch_name"),
+                                "switch_port": c.get("port"),
+                                "vlan_id": c.get("vid"),
+                            },
+                        }
+                    )
+                enriched.append(obs)
+            all_obs = enriched
+
         down_roles = {o.role_id for o in all_obs if o.status == "down"}
         for obs in all_obs:
             prev = self.recorder.update_observation(obs)
@@ -171,6 +203,24 @@ class OrchestratorCoordinator:
             ("ups_battery_pct", obs.ups_battery_pct),
             ("ups_load_pct", obs.ups_load_pct),
             ("ups_input_voltage", obs.ups_input_voltage),
+            (
+                "cpu_util",
+                float(obs.metrics["cpu_util"])
+                if isinstance(obs.metrics.get("cpu_util"), (int, float))
+                else None,
+            ),
+            (
+                "mem_util",
+                float(obs.metrics["mem_util"])
+                if isinstance(obs.metrics.get("mem_util"), (int, float))
+                else None,
+            ),
+            (
+                "link_speed_mbps",
+                float(obs.metrics["link_speed_mbps"])
+                if isinstance(obs.metrics.get("link_speed_mbps"), (int, float))
+                else None,
+            ),
         ]
         for metric_name, val in pairs:
             if val is not None:

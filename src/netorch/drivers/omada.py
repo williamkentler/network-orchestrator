@@ -36,6 +36,14 @@ from .base import BaseDriver, DriverObservationResult
 OMADA_TOKEN_EXPIRED_CODE = -44112
 OMADA_RATE_LIMIT_CODE = -7132
 
+_OMADA_LINK_SPEED_MBPS = {
+    1: 10,
+    2: 100,
+    3: 1000,
+    4: 2500,
+    5: 10000,
+}
+
 _UPTIME_DAYS_RE = re.compile(r"(\d+)\s*day", re.IGNORECASE)
 _UPTIME_HOURS_RE = re.compile(r"(\d+)\s*h", re.IGNORECASE)
 _UPTIME_MINS_RE = re.compile(r"(\d+)\s*m", re.IGNORECASE)
@@ -611,9 +619,11 @@ class OmadaOpenApiDriver(BaseDriver):
                             "ssid": c.get("ssid"),
                             "ap_name": c.get("apName"),
                             "switch_name": c.get("switchName"),
+                            "switch_mac": str(c.get("switchMac", "")).upper().replace("-", ":") or None,
                             "port": c.get("port"),
+                            "vid": c.get("vid"),
                             "signal_level": c.get("signalLevel"),
-                            "uptime": c.get("uptime"),
+                            "uptime_seconds": parse_omada_uptime(c.get("uptime")),
                             "active": c.get("active", True),
                         }
                     )
@@ -684,6 +694,12 @@ class OmadaOpenApiDriver(BaseDriver):
                     if matched.get("poeWatts") is not None
                     else matched.get("poePower")
                 )
+                link_speed_code = matched.get("linkSpeed")
+                link_speed_mbps = (
+                    _OMADA_LINK_SPEED_MBPS.get(int(link_speed_code))
+                    if isinstance(link_speed_code, (int, float))
+                    else None
+                )
                 observations.append(
                     DeviceObservation(
                         role_id=child.identity.role_id,
@@ -699,6 +715,11 @@ class OmadaOpenApiDriver(BaseDriver):
                             "uptime_display": str(uptime_raw) if uptime_raw is not None else None,
                             "cpu_util": matched.get("cpuUtil"),
                             "mem_util": matched.get("memUtil"),
+                            "uplink_device_name": matched.get("uplinkDeviceName"),
+                            "uplink_device_mac": matched.get("uplinkDeviceMac"),
+                            "uplink_device_port": matched.get("uplinkDevicePort"),
+                            "link_speed_mbps": link_speed_mbps,
+                            "switch_consistent": matched.get("switchConsistent"),
                         },
                     )
                 )

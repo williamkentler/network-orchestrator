@@ -49,7 +49,7 @@ _DASHBOARD_HTML = """<!doctype html>
     </section>
     <section class="card">
       <h2>Observed Digital Twin</h2>
-      <table><thead><tr><th>Role ID</th><th>Device</th><th>Domain</th><th>Status</th><th>Assurance</th><th>Latency</th></tr></thead>
+      <table><thead><tr><th>Role ID</th><th>Device</th><th>Status</th><th>Assurance</th><th>Uptime</th><th>Link / Details</th></tr></thead>
       <tbody id="devices"></tbody></table>
     </section>
     <section class="card">
@@ -72,11 +72,23 @@ _DASHBOARD_HTML = """<!doctype html>
           <div style="margin-top:.25rem">${b.plain_english_reason}</div>
           ${b.what_if_upgrade ? `<div class="muted" style="margin-top:.25rem"><strong>What-If Upgrade:</strong> ${b.what_if_upgrade.action} → Unlocks: ${b.what_if_upgrade.unlocks.join('; ')}</div>` : ''}
         </div>`).join('') || 'No site goals defined.';
+      function fmtUptime(s) {
+        if (s == null) return '—';
+        const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+        return d > 0 ? `${d}d ${h}h` : `${h}h ${m}m`;
+      }
       document.getElementById('devices').innerHTML = twin.devices.map(d => {
-        const obs = twin.observations[d.identity.role_id] || {status:'unknown', assurance:'inferred'};
-        return `<tr><td><code>${d.identity.role_id}</code></td><td>${d.identity.display_name}</td><td>${d.domain}</td>
+        const obs = twin.observations[d.identity.role_id] || {status:'unknown', assurance:'inferred', metrics:{}};
+        const m = obs.metrics || {};
+        const details = [];
+        if (m.link_speed_mbps != null) details.push(`${m.link_speed_mbps} Mbps` + (m.uplink_device_port ? ` (via P${m.uplink_device_port})` : ''));
+        if (m.cpu_util != null) details.push(`CPU ${m.cpu_util}% / Mem ${m.mem_util}%`);
+        if (obs.client_count != null) details.push(`${obs.client_count} clients`);
+        if (m.switch_name && m.switch_port) details.push(`${m.switch_name} P${m.switch_port}`);
+        if (obs.latency_ms != null) details.push(`${obs.latency_ms} ms`);
+        return `<tr><td><code>${d.identity.role_id}</code></td><td>${d.identity.display_name}</td>
           <td><span class="badge ${obs.status}">${obs.status}</span></td><td>${obs.assurance}</td>
-          <td>${obs.latency_ms != null ? obs.latency_ms + ' ms' : '—'}</td></tr>`;
+          <td>${fmtUptime(obs.uptime_seconds)}</td><td class="muted">${details.join(' · ') || '—'}</td></tr>`;
       }).join('');
       document.getElementById('incidents').innerHTML = sum.recent_incidents.length
         ? sum.recent_incidents.map(i => `<div style="margin-bottom:.5rem"><span class="badge ${i.severity}">${i.category}</span> <strong>${i.title}</strong> — ${i.plain_english_summary}</div>`).join('')
