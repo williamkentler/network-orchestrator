@@ -1,0 +1,28 @@
+# Private site configs & secrets — NEVER commit real site data to this public repo
+sites/
+site-config/
+docs/private/
+local/
+*.local.*
+
+# Environment & credentials
+.env
+.env.*
+*.env
+!*.env.example
+secrets/
+*secret*
+*credential*
+*password*
+*token*
+*.pem
+*.key
+!*.example
+!*.template
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
