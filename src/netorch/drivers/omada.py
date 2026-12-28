@@ -1,10 +1,13 @@
 """Core Tier-1A TP-Link Omada Open API (v1/v2) read & runtime-probing driver.
 
-Encodes real-world Omada Open API mechanics verified during architecture research:
-- OAuth client_credentials token endpoint requires ``?type=get_tokens`` query param.
+Encodes real-world Omada Open API mechanics verified against TP-Link documentation:
+- OAuth 2.0 Client Mode token endpoint:
+  ``POST /openapi/authorize/token?grant_type=client_credentials``
+- Also supports static ``api_key`` header auth on newer 6.x controllers if configured.
 - Access token expiry returns internal error code ``-44112`` (or HTTP 401) -> single-flight refresh.
 - Per-endpoint ``api-version: v2`` header support on ``/openapi/v1/...`` paths.
-- Runtime capability probing detects stripped hardware controllers (e.g. OC200 v5.15+ lacking Open API).
+- Automatic ``site_name -> siteId`` resolution via ``GET /openapi/v1/{omadacId}/sites``.
+- Runtime capability probing detects stripped hardware controllers (e.g. OC200 v5.15+).
 - Captures secret-scrubbed raw API payloads on unexpected errors for the Black-Box Flight Recorder.
 """
 
@@ -26,9 +29,11 @@ from ..models import (
     ManagementScope,
     TransportClass,
 )
+from ..redaction import redact_data
 from .base import BaseDriver, DriverObservationResult
 
 OMADA_TOKEN_EXPIRED_CODE = -44112
+OMADA_RATE_LIMIT_CODE = -7132
 
 
 class OmadaApiError(RuntimeError):
@@ -59,7 +64,9 @@ class OmadaOpenApiDriver(BaseDriver):
     def __init__(self, *, http_client: httpx.AsyncClient | None = None) -> None:
         self._injected_client = http_client
         self._token_cache: dict[str, str] = {}
+        self._site_id_cache: dict[tuple[str, str], str] = {}
         self._auth_locks: dict[str, asyncio.Lock] = {}
+        self.last_clients_by_controller: dict[str, list[dict[str, Any]]] = {}
 
     def _get_lock(self, key: str) -> asyncio.Lock:
         if key not in self._auth_locks:
@@ -69,7 +76,7 @@ class OmadaOpenApiDriver(BaseDriver):
     def _client_ctx(self, verify_tls: bool) -> httpx.AsyncClient:
         if self._injected_client is not None:
             return self._injected_client
-        return httpx.AsyncClient(verify=verify_tls, timeout=10.0)
+        return httpx.AsyncClient(verify=verify_tls, timeout=12.0)
 
     async def _authenticate(
         self,
@@ -106,7 +113,7 @@ class OmadaOpenApiDriver(BaseDriver):
                 http_status=resp.status_code,
                 payload=data,
             )
-        self._token_cache[omadac_id] = token
+        self._token_cache[omadac_id] = str(token)
         return str(token)
 
     async def _request(
@@ -119,11 +126,12 @@ class OmadaOpenApiDriver(BaseDriver):
         client_id: str,
         client_secret: str,
         path: str,
+        api_key: str | None = None,
         api_version: str | None = None,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         lock = self._get_lock(omadac_id)
-        if omadac_id not in self._token_cache:
+        if not api_key and omadac_id not in self._token_cache:
             async with lock:
                 if omadac_id not in self._token_cache:
                     await self._authenticate(
@@ -135,7 +143,11 @@ class OmadaOpenApiDriver(BaseDriver):
                     )
 
         for attempt in range(2):
-            headers = {"Authorization": f"AccessToken={self._token_cache[omadac_id]}"}
+            headers = (
+                {"Authorization": f"AccessToken={api_key}"}
+                if api_key
+                else {"Authorization": f"AccessToken={self._token_cache[omadac_id]}"}
+            )
             if api_version:
                 headers["api-version"] = api_version
             url = f"{base_url.rstrip('/')}{path}"
@@ -143,7 +155,11 @@ class OmadaOpenApiDriver(BaseDriver):
             data = resp.json() if resp.content else {}
             error_code = data.get("errorCode", 0) if isinstance(data, dict) else 0
 
-            if (resp.status_code == 401 or error_code == OMADA_TOKEN_EXPIRED_CODE) and attempt == 0:
+            if (
+                not api_key
+                and (resp.status_code == 401 or error_code == OMADA_TOKEN_EXPIRED_CODE)
+                and attempt == 0
+            ):
                 async with lock:
                     await self._authenticate(
                         client,
@@ -153,6 +169,14 @@ class OmadaOpenApiDriver(BaseDriver):
                         client_secret=client_secret,
                     )
                 continue
+
+            if resp.status_code == 429 or error_code == OMADA_RATE_LIMIT_CODE:
+                raise OmadaApiError(
+                    f"Omada API rate-limited on {path} (code={error_code})",
+                    endpoint=path,
+                    http_status=resp.status_code,
+                    payload=data,
+                )
 
             if resp.status_code >= 400 or error_code != 0:
                 raise OmadaApiError(
@@ -165,20 +189,202 @@ class OmadaOpenApiDriver(BaseDriver):
 
         raise OmadaApiError("Omada API request failed after token refresh", endpoint=path)
 
-    def _extract_opts(self, device: DeviceSpec) -> tuple[str, str, str, str, str, bool]:
+    async def _paginated_get(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        base_url: str,
+        omadac_id: str,
+        client_id: str,
+        client_secret: str,
+        path: str,
+        api_key: str | None = None,
+        api_version: str | None = None,
+        page_size: int = 100,
+        max_pages: int = 10,
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            resp = await self._request(
+                client,
+                method="GET",
+                base_url=base_url,
+                omadac_id=omadac_id,
+                client_id=client_id,
+                client_secret=client_secret,
+                path=path,
+                api_key=api_key,
+                api_version=api_version,
+                params={"page": page, "pageSize": page_size},
+            )
+            result = resp.get("result") or {}
+            page_items = result.get("data") if isinstance(result, dict) else result
+            if not isinstance(page_items, list):
+                break
+            items.extend(page_items)
+            total_rows = result.get("totalRows") if isinstance(result, dict) else None
+            if len(page_items) < page_size or (
+                isinstance(total_rows, int) and len(items) >= total_rows
+            ):
+                break
+        return items
+
+    async def _resolve_site_id(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        base_url: str,
+        omadac_id: str,
+        site_id: str,
+        site_name: str,
+        client_id: str,
+        client_secret: str,
+        api_key: str | None = None,
+    ) -> str:
+        if site_id:
+            return site_id
+        cache_key = (omadac_id, site_name.lower())
+        if cache_key in self._site_id_cache:
+            return self._site_id_cache[cache_key]
+
+        sites = await self._paginated_get(
+            client,
+            base_url=base_url,
+            omadac_id=omadac_id,
+            client_id=client_id,
+            client_secret=client_secret,
+            api_key=api_key,
+            path=f"/openapi/v1/{omadac_id}/sites",
+        )
+        if not sites:
+            raise OmadaApiError(
+                "No sites returned by Omada controller",
+                endpoint=f"/openapi/v1/{omadac_id}/sites",
+            )
+        chosen: dict[str, Any] | None = None
+        if site_name:
+            for s in sites:
+                if str(s.get("name", "")).strip().lower() == site_name.strip().lower():
+                    chosen = s
+                    break
+        if chosen is None:
+            chosen = sites[0]
+        resolved = str(chosen.get("siteId") or chosen.get("id") or "")
+        if not resolved:
+            raise OmadaApiError(
+                "Omada site object missing siteId",
+                endpoint=f"/openapi/v1/{omadac_id}/sites",
+                payload=chosen,
+            )
+        self._site_id_cache[cache_key] = resolved
+        return resolved
+
+    def _extract_opts(self, device: DeviceSpec) -> dict[str, Any]:
         opts = device.driver.options
-        base_url = str(opts.get("base_url") or "")
-        omadac_id = str(opts.get("omadac_id") or "")
-        site_id = str(opts.get("site_id") or "")
-        client_id = str(opts.get("client_id") or "")
-        client_secret = str(opts.get("client_secret") or "")
-        verify_tls = bool(opts.get("verify_tls", False))
-        return base_url, omadac_id, site_id, client_id, client_secret, verify_tls
+        return {
+            "base_url": str(opts.get("base_url") or "").strip(),
+            "omadac_id": str(opts.get("omadac_id") or "").strip(),
+            "site_id": str(opts.get("site_id") or "").strip(),
+            "site_name": str(opts.get("site_name") or "").strip(),
+            "client_id": str(opts.get("client_id") or "").strip(),
+            "client_secret": str(opts.get("client_secret") or "").strip(),
+            "api_key": str(opts.get("api_key") or "").strip() or None,
+            "verify_tls": bool(opts.get("verify_tls", False)),
+        }
+
+    def _has_credentials(self, o: dict[str, Any]) -> bool:
+        if not (o["base_url"] and o["omadac_id"]):
+            return False
+        return bool(o["api_key"] or (o["client_id"] and o["client_secret"]))
+
+    async def diagnose_connection(
+        self,
+        *,
+        base_url: str,
+        omadac_id: str,
+        client_id: str = "",
+        client_secret: str = "",
+        api_key: str | None = None,
+        site_id: str = "",
+        site_name: str = "",
+        verify_tls: bool = False,
+    ) -> dict[str, Any]:
+        """Interactive diagnostic probe used by ``netorch omada-probe``."""
+        should_close = self._injected_client is None
+        client = self._client_ctx(verify_tls)
+        try:
+            sites = await self._paginated_get(
+                client,
+                base_url=base_url,
+                omadac_id=omadac_id,
+                client_id=client_id,
+                client_secret=client_secret,
+                api_key=api_key,
+                path=f"/openapi/v1/{omadac_id}/sites",
+            )
+            resolved_site_id = await self._resolve_site_id(
+                client,
+                base_url=base_url,
+                omadac_id=omadac_id,
+                site_id=site_id,
+                site_name=site_name,
+                client_id=client_id,
+                client_secret=client_secret,
+                api_key=api_key,
+            )
+            devices = await self._paginated_get(
+                client,
+                base_url=base_url,
+                omadac_id=omadac_id,
+                client_id=client_id,
+                client_secret=client_secret,
+                api_key=api_key,
+                path=f"/openapi/v1/{omadac_id}/sites/{resolved_site_id}/devices",
+            )
+            clients = await self._paginated_get(
+                client,
+                base_url=base_url,
+                omadac_id=omadac_id,
+                client_id=client_id,
+                client_secret=client_secret,
+                api_key=api_key,
+                path=f"/openapi/v1/{omadac_id}/sites/{resolved_site_id}/clients",
+            )
+            return redact_data(
+                {
+                    "ok": True,
+                    "omadac_id": omadac_id,
+                    "resolved_site_id": resolved_site_id,
+                    "sites": [
+                        {"siteId": s.get("siteId") or s.get("id"), "name": s.get("name")}
+                        for s in sites
+                    ],
+                    "device_count": len(devices),
+                    "devices": [
+                        {
+                            "name": d.get("name"),
+                            "model": d.get("model"),
+                            "mac": d.get("mac"),
+                            "ip": d.get("ip"),
+                            "status": d.get("status"),
+                            "firmware": d.get("firmwareVersion"),
+                            "uptime": d.get("uptimeLong") or d.get("uptime"),
+                            "clients": d.get("clientNum"),
+                            "poe_watts": d.get("poeWatts"),
+                        }
+                        for d in devices
+                    ],
+                    "client_count": len(clients),
+                }
+            )
+        finally:
+            if should_close:
+                await client.aclose()
 
     async def probe_capabilities(
         self, device: DeviceSpec, managed_children: list[DeviceSpec] | None = None
     ) -> list[CapabilityProfile]:
-        base_url, omadac_id, site_id, client_id, client_secret, verify_tls = self._extract_opts(device)
+        o = self._extract_opts(device)
         children = managed_children or []
 
         model_str = (device.identity.hardware.model or "").upper()
@@ -188,8 +394,7 @@ class OmadaOpenApiDriver(BaseDriver):
                 "OC200 hardware controller detected: firmware v5.15+ restricts/strips native Open API support."
             )
 
-        # If credentials aren't configured yet, return honest best-effort/inferred profile
-        if not (base_url and omadac_id and site_id and client_id and client_secret):
+        if not self._has_credentials(o):
             ctrl_profile = CapabilityProfile(
                 role_id=device.identity.role_id,
                 driver_name=self.driver_name,
@@ -215,17 +420,27 @@ class OmadaOpenApiDriver(BaseDriver):
             ]
 
         should_close = self._injected_client is None
-        client = self._client_ctx(verify_tls)
+        client = self._client_ctx(o["verify_tls"])
         try:
-            await self._request(
+            site_id = await self._resolve_site_id(
                 client,
-                method="GET",
-                base_url=base_url,
-                omadac_id=omadac_id,
-                client_id=client_id,
-                client_secret=client_secret,
-                path=f"/openapi/v1/{omadac_id}/sites/{site_id}/devices",
-                params={"page": 1, "pageSize": 100},
+                base_url=o["base_url"],
+                omadac_id=o["omadac_id"],
+                site_id=o["site_id"],
+                site_name=o["site_name"],
+                client_id=o["client_id"],
+                client_secret=o["client_secret"],
+                api_key=o["api_key"],
+            )
+            await self._paginated_get(
+                client,
+                base_url=o["base_url"],
+                omadac_id=o["omadac_id"],
+                client_id=o["client_id"],
+                client_secret=o["client_secret"],
+                api_key=o["api_key"],
+                path=f"/openapi/v1/{o['omadac_id']}/sites/{site_id}/devices",
+                max_pages=1,
             )
             ctrl_caps = {
                 "controller.open_api": CapabilitySupport(level="full", assurance=AssuranceLevel.VERIFIED),
@@ -247,7 +462,7 @@ class OmadaOpenApiDriver(BaseDriver):
                 warnings=warnings,
             )
             return [ctrl_profile] + [self._child_profile(child, verified=True) for child in children]
-        except OmadaApiError as exc:
+        except (OmadaApiError, httpx.HTTPError) as exc:
             ctrl_profile = CapabilityProfile(
                 role_id=device.identity.role_id,
                 driver_name=self.driver_name,
@@ -304,10 +519,10 @@ class OmadaOpenApiDriver(BaseDriver):
     async def observe(
         self, device: DeviceSpec, managed_children: list[DeviceSpec] | None = None
     ) -> DriverObservationResult:
-        base_url, omadac_id, site_id, client_id, client_secret, verify_tls = self._extract_opts(device)
+        o = self._extract_opts(device)
         children = managed_children or []
 
-        if not (base_url and omadac_id and site_id and client_id and client_secret):
+        if not self._has_credentials(o):
             return DriverObservationResult(
                 observations=[
                     DeviceObservation(
@@ -320,19 +535,62 @@ class OmadaOpenApiDriver(BaseDriver):
             )
 
         should_close = self._injected_client is None
-        client = self._client_ctx(verify_tls)
+        client = self._client_ctx(o["verify_tls"])
         try:
-            dev_resp = await self._request(
+            site_id = await self._resolve_site_id(
                 client,
-                method="GET",
-                base_url=base_url,
-                omadac_id=omadac_id,
-                client_id=client_id,
-                client_secret=client_secret,
-                path=f"/openapi/v1/{omadac_id}/sites/{site_id}/devices",
-                params={"page": 1, "pageSize": 100},
+                base_url=o["base_url"],
+                omadac_id=o["omadac_id"],
+                site_id=o["site_id"],
+                site_name=o["site_name"],
+                client_id=o["client_id"],
+                client_secret=o["client_secret"],
+                api_key=o["api_key"],
             )
-            raw_devices = (dev_resp.get("result") or {}).get("data") or []
+            raw_devices = await self._paginated_get(
+                client,
+                base_url=o["base_url"],
+                omadac_id=o["omadac_id"],
+                client_id=o["client_id"],
+                client_secret=o["client_secret"],
+                api_key=o["api_key"],
+                path=f"/openapi/v1/{o['omadac_id']}/sites/{site_id}/devices",
+            )
+
+            # Best-effort client fetch for site-wide client visibility
+            raw_clients: list[dict[str, Any]] = []
+            try:
+                raw_clients = await self._paginated_get(
+                    client,
+                    base_url=o["base_url"],
+                    omadac_id=o["omadac_id"],
+                    client_id=o["client_id"],
+                    client_secret=o["client_secret"],
+                    api_key=o["api_key"],
+                    path=f"/openapi/v1/{o['omadac_id']}/sites/{site_id}/clients",
+                )
+                self.last_clients_by_controller[device.identity.role_id] = [
+                    redact_data(
+                        {
+                            "name": c.get("name") or c.get("hostName"),
+                            "mac": str(c.get("mac", "")).upper().replace("-", ":"),
+                            "ip": c.get("ip"),
+                            "wireless": bool(c.get("wireless")),
+                            "ssid": c.get("ssid"),
+                            "ap_name": c.get("apName"),
+                            "switch_name": c.get("switchName"),
+                            "port": c.get("port"),
+                            "signal_level": c.get("signalLevel"),
+                            "uptime": c.get("uptime"),
+                            "active": c.get("active", True),
+                        }
+                    )
+                    for c in raw_clients
+                ]
+            except (OmadaApiError, httpx.HTTPError):
+                # Do not fail core device observation if client endpoint returns an error
+                pass
+
             by_mac: dict[str, dict[str, Any]] = {
                 str(d.get("mac", "")).upper().replace("-", ":"): d for d in raw_devices
             }
@@ -342,7 +600,12 @@ class OmadaOpenApiDriver(BaseDriver):
                     role_id=device.identity.role_id,
                     status="up",
                     assurance=AssuranceLevel.VERIFIED,
-                    metrics={"managed_devices_reported": len(raw_devices)},
+                    client_count=len(raw_clients),
+                    metrics={
+                        "site_id": site_id,
+                        "managed_devices_reported": len(raw_devices),
+                        "active_clients_reported": len(raw_clients),
+                    },
                 )
             ]
 
@@ -360,7 +623,6 @@ class OmadaOpenApiDriver(BaseDriver):
                     )
                     continue
 
-                # Omada status: 1 == Connected, 0 == Disconnected, 2 == Pending/Heartbeat missed
                 raw_status = matched.get("status")
                 status = "up" if raw_status == 1 else ("down" if raw_status == 0 else "degraded")
                 uptime = matched.get("uptimeLong") or matched.get("uptime")
@@ -377,6 +639,8 @@ class OmadaOpenApiDriver(BaseDriver):
                             "firmware": matched.get("firmwareVersion"),
                             "model": matched.get("model"),
                             "ip": matched.get("ip"),
+                            "cpu_util": matched.get("cpuUtil"),
+                            "mem_util": matched.get("memUtil"),
                         },
                     )
                 )
@@ -395,6 +659,17 @@ class OmadaOpenApiDriver(BaseDriver):
                 raw_error_payload=exc.payload,
                 error_endpoint=exc.endpoint,
                 error_http_status=exc.http_status,
+            )
+        except httpx.HTTPError as exc:
+            return DriverObservationResult(
+                observations=[
+                    DeviceObservation(
+                        role_id=device.identity.role_id,
+                        status="down",
+                        assurance=AssuranceLevel.VERIFIED,
+                        error=f"Omada HTTP transport error: {exc}",
+                    )
+                ]
             )
         finally:
             if should_close:

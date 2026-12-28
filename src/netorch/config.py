@@ -30,6 +30,8 @@ class AppSettings(BaseSettings):
     raw_telemetry_retention_days: int = 14
     rollup_retention_days: int = 365
     incident_retention_days: int = 90
+    heartbeat_url: str | None = None
+    heartbeat_interval_seconds: int = 60
     mcp_bind_host: str = "127.0.0.1"
     mcp_port: int = 8090
     mcp_bearer_token: str | None = None

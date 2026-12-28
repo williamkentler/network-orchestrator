@@ -49,8 +49,10 @@ devices:
         base_url: "${OMADA_BASE_URL}"
         omadac_id: "${OMADA_OMADAC_ID}"
         site_id: "${OMADA_SITE_ID}"
+        site_name: "${OMADA_SITE_NAME:-Default}"
         client_id: "${OMADA_CLIENT_ID}"
         client_secret: "${OMADA_CLIENT_SECRET}"
+        api_key: "${OMADA_API_KEY}"
         verify_tls: false
 
   - identity:

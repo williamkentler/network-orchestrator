@@ -162,6 +162,10 @@ def create_app(
     async def bottlenecks() -> list[dict[str, Any]]:
         return [f.model_dump(mode="json") for f in coordinator.bottlenecks()]
 
+    @app.get("/api/v1/clients")
+    async def clients() -> list[dict[str, Any]]:
+        return coordinator.active_clients()
+
     @app.get("/api/v1/incidents")
     async def incidents(
         hours: int = Query(default=168, ge=1, le=2160),

@@ -101,3 +101,79 @@ async def test_omada_oc200_capability_warning() -> None:
     )
     profiles = await driver.probe_capabilities(oc200)
     assert any("OC200" in w for w in profiles[0].warnings)
+
+
+@pytest.mark.asyncio
+async def test_omada_site_name_auto_discovery_and_client_listing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/openapi/authorize/token"):
+            return httpx.Response(200, json={"errorCode": 0, "result": {"accessToken": "tok-1"}})
+        if request.url.path.endswith("/sites"):
+            return httpx.Response(
+                200,
+                json={
+                    "errorCode": 0,
+                    "result": {
+                        "totalRows": 2,
+                        "data": [
+                            {"siteId": "site-default", "name": "Default"},
+                            {"siteId": "site-campus-42", "name": "Main Campus"},
+                        ],
+                    },
+                },
+            )
+        if request.url.path.endswith("/sites/site-campus-42/devices"):
+            return httpx.Response(
+                200,
+                json={
+                    "errorCode": 0,
+                    "result": {
+                        "totalRows": 1,
+                        "data": [
+                            {
+                                "name": "Core Switch",
+                                "model": "SG2428LP",
+                                "mac": "AA-BB-CC-00-00-11",
+                                "ip": "10.10.0.21",
+                                "status": 1,
+                                "uptimeLong": 5000,
+                            }
+                        ],
+                    },
+                },
+            )
+        if request.url.path.endswith("/sites/site-campus-42/clients"):
+            return httpx.Response(
+                200,
+                json={
+                    "errorCode": 0,
+                    "result": {
+                        "totalRows": 1,
+                        "data": [
+                            {
+                                "name": "Encoder-1",
+                                "mac": "11-22-33-44-55-66",
+                                "ip": "10.10.0.81",
+                                "wireless": False,
+                                "switchName": "Core Switch",
+                                "port": 5,
+                            }
+                        ],
+                    },
+                },
+            )
+        return httpx.Response(404, json={"errorCode": -1600, "msg": "not found"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        driver = OmadaOpenApiDriver(http_client=mock_client)
+        diag = await driver.diagnose_connection(
+            base_url="https://mock-omada.local:8043",
+            omadac_id="omada123",
+            client_id="cid",
+            client_secret="csec",
+            site_name="Main Campus",
+        )
+        assert diag["ok"] is True
+        assert diag["resolved_site_id"] == "site-campus-42"
+        assert diag["device_count"] == 1
+        assert diag["client_count"] == 1

@@ -6,6 +6,8 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
+import httpx
+
 from ..config import AppSettings
 from ..drivers import DriverRegistry, NutUpsDriver, OmadaOpenApiDriver, PingProbeDriver
 from ..models import (
@@ -45,6 +47,7 @@ class OrchestratorCoordinator:
         self.registry = registry
 
         self._burst_until: datetime | None = None
+        self._last_heartbeat_at: datetime | None = None
         self._poll_task: asyncio.Task[None] | None = None
         self._flush_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -126,7 +129,37 @@ class OrchestratorCoordinator:
             self._buffer_numeric_metrics(obs)
             self._detect_anomalies(prev, obs, down_roles)
 
+        await self._maybe_push_heartbeat()
         return all_obs
+
+    async def _maybe_push_heartbeat(self) -> None:
+        """Ping external dead-man's-switch URL (e.g. Healthchecks.io) if configured."""
+        url = self.settings.heartbeat_url
+        if not url:
+            return
+        now = datetime.now(UTC)
+        if (
+            self._last_heartbeat_at is not None
+            and (now - self._last_heartbeat_at).total_seconds()
+            < self.settings.heartbeat_interval_seconds
+        ):
+            return
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                await client.get(url)
+            self._last_heartbeat_at = now
+        except httpx.HTTPError:
+            logger.warning("External heartbeat push failed (possible WAN outage)")
+
+    def active_clients(self) -> list[dict[str, object]]:
+        """Return latest observed active clients from controller drivers (e.g. Omada)."""
+        driver = self.registry.get("omada")
+        if isinstance(driver, OmadaOpenApiDriver):
+            out: list[dict[str, object]] = []
+            for clients in driver.last_clients_by_controller.values():
+                out.extend(clients)
+            return out
+        return []
 
     def _buffer_numeric_metrics(self, obs: DeviceObservation) -> None:
         pairs = [
