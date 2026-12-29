@@ -1,4 +1,9 @@
-"""DataUpdateCoordinator-style async poller, anomaly detector, and Burst Mode."""
+"""Vendor-neutral DataUpdateCoordinator-style poller, anomaly detector, and Burst Mode.
+
+Zero concrete vendor imports: communicates exclusively through ``PluginManager`` and
+the composable Trait Protocols (``CapabilityProber``, ``StateObserver``,
+``ClientSource``, ``DiscoverySource``).
+"""
 
 from __future__ import annotations
 
@@ -9,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from ..config import AppSettings
-from ..drivers import DriverRegistry, NutUpsDriver, OmadaOpenApiDriver, PingProbeDriver
 from ..models import (
     AssuranceLevel,
     BottleneckFinding,
@@ -19,6 +23,14 @@ from ..models import (
     SiteBundle,
     TelemetrySample,
 )
+from ..plugins import (
+    CapabilityProber,
+    ClientSource,
+    DiscoverySource,
+    ObservedClient,
+    PluginManager,
+    StateObserver,
+)
 from ..storage import FlightRecorder
 from .bottleneck import BottleneckEngine
 from .discovery import DiscoveredDevice, DiscoveryEngine
@@ -27,27 +39,21 @@ logger = logging.getLogger(__name__)
 
 
 class OrchestratorCoordinator:
-    """Coordinates batched driver polling, anomaly triage, and flight-recorder flushing."""
+    """Coordinates batched plugin polling, anomaly triage, discovery, and flight-recorder flushes."""
 
     def __init__(
         self,
         bundle: SiteBundle,
         recorder: FlightRecorder,
         settings: AppSettings,
-        registry: DriverRegistry | None = None,
+        plugin_manager: PluginManager | None = None,
     ) -> None:
         self.bundle = bundle
         self.recorder = recorder
         self.settings = settings
         self.bottleneck_engine = BottleneckEngine(bundle)
         self.discovery_engine = DiscoveryEngine(bundle)
-
-        if registry is None:
-            registry = DriverRegistry()
-            registry.register(PingProbeDriver())
-            registry.register(OmadaOpenApiDriver())
-            registry.register(NutUpsDriver())
-        self.registry = registry
+        self.plugins = plugin_manager if plugin_manager is not None else PluginManager()
 
         self._burst_until: datetime | None = None
         self._last_heartbeat_at: datetime | None = None
@@ -69,7 +75,7 @@ class OrchestratorCoordinator:
         self._burst_until = None
 
     def _grouped_targets(self) -> list[tuple[DeviceSpec, list[DeviceSpec]]]:
-        """Group controller-managed children under their parent controller for single-batch fetch."""
+        """Group controller-managed children under their parent hub for single-batch polling."""
         by_id = self.bundle.device_map()
         children_map: dict[str, list[DeviceSpec]] = {}
         managed_child_ids: set[str] = set()
@@ -82,55 +88,59 @@ class OrchestratorCoordinator:
         groups: list[tuple[DeviceSpec, list[DeviceSpec]]] = []
         for dev in self.bundle.topology.devices:
             if dev.identity.role_id in managed_child_ids:
-                # If the child also has an explicit non-passive probe driver (e.g. ping_probe),
-                # poll it independently too; otherwise its controller polls it in one batch.
-                if dev.driver.name not in ("passive", "omada"):
+                # If a managed child declares its own non-passive, non-controller-hub sensor
+                # plugin (e.g. direct ICMP/SNMP probe), poll it independently too.
+                plugin_id = dev.driver.name
+                if plugin_id != "passive" and not self.plugins.is_controller_hub(plugin_id):
                     groups.append((dev, []))
                 continue
             groups.append((dev, children_map.get(dev.identity.role_id, [])))
         return groups
 
     async def probe_all_capabilities(self) -> None:
-        """Probe capabilities across all devices/controllers once at startup or on demand."""
+        """Probe live capabilities across all devices via CapabilityProber plugins."""
         for dev, children in self._grouped_targets():
-            driver = self.registry.get(dev.driver.name)
-            profiles = await driver.probe_capabilities(dev, children)
+            plugin = self.plugins.get(dev.driver.name)
+            if not isinstance(plugin, CapabilityProber):
+                continue
+            profiles = await plugin.probe_capabilities(dev, children)
             for profile in profiles:
                 self.recorder.update_capabilities(profile)
 
     async def poll_once(self) -> list[DeviceObservation]:
-        """Execute a single batched observation sweep across all drivers."""
+        """Execute a single batched observation sweep across all StateObserver plugins."""
         all_obs: list[DeviceObservation] = []
         for dev, children in self._grouped_targets():
-            driver = self.registry.get(dev.driver.name)
-            result = await driver.observe(dev, children)
+            plugin = self.plugins.get(dev.driver.name)
+            if not isinstance(plugin, StateObserver):
+                continue
+            batch = await plugin.observe(dev, children)
 
-            for profile in result.capabilities:
+            for profile in batch.capabilities:
                 self.recorder.update_capabilities(profile)
 
-            if result.raw_error_payload is not None:
+            if batch.raw_error_payload is not None:
                 self.recorder.record_incident(
                     role_id=dev.identity.role_id,
                     severity="warning",
                     category="driver_error",
-                    title=f"Driver error on {dev.identity.display_name} ({driver.driver_name})",
+                    title=f"Plugin error on {dev.identity.display_name} ({plugin.manifest.plugin_id})",
                     plain_english_summary=(
-                        f"The {driver.driver_name} driver received an unexpected response from "
-                        f"{dev.identity.display_name}. A secret-scrubbed raw snapshot was saved."
+                        f"The {plugin.manifest.display_name} plugin received an unexpected response "
+                        f"from {dev.identity.display_name}. A secret-scrubbed raw snapshot was saved."
                     ),
                     suggested_next_check="Inspect the redacted fault snapshot or export it as a unit-test fixture.",
-                    raw_snapshot=result.raw_error_payload,
-                    driver_name=driver.driver_name,
-                    endpoint=result.error_endpoint,
-                    http_status=result.error_http_status,
+                    raw_snapshot=batch.raw_error_payload,
+                    driver_name=plugin.manifest.plugin_id,
+                    endpoint=batch.error_endpoint,
+                    http_status=batch.error_http_status,
                 )
 
-            all_obs.extend(result.observations)
+            all_obs.extend(batch.observations)
 
-        # Enrich non-Omada devices (e.g. endpoints, gateways) seen by MAC in controller client tables.
-        # Particularly helpful in Shadow Mode when direct LAN ICMP isn't routable.
+        # Vendor-neutral client enrichment: aggregate active clients from ALL ClientSource plugins
         clients_by_mac = {
-            str(c.get("mac")): c for c in self.active_clients() if c.get("mac") and c.get("active", True)
+            c.mac_address: c for c in self.active_clients() if c.mac_address and c.active
         }
         if clients_by_mac:
             dev_map = self.bundle.device_map()
@@ -140,18 +150,19 @@ class OrchestratorCoordinator:
                 mac = dev.identity.hardware.mac_address if dev else None
                 if mac and mac in clients_by_mac and (obs.status in ("unknown", "down") or obs.uptime_seconds is None):
                     c = clients_by_mac[mac]
-                    uptime_s = c.get("uptime_seconds")
                     obs = obs.model_copy(
                         update={
                             "status": "up" if obs.status in ("unknown", "down") else obs.status,
                             "assurance": AssuranceLevel.VERIFIED,
-                            "uptime_seconds": int(uptime_s) if isinstance(uptime_s, int) else obs.uptime_seconds,
+                            "uptime_seconds": c.uptime_seconds
+                            if c.uptime_seconds is not None
+                            else obs.uptime_seconds,
                             "metrics": {
                                 **obs.metrics,
-                                "observed_via_controller_client": True,
-                                "switch_name": c.get("switch_name"),
-                                "switch_port": c.get("port"),
-                                "vlan_id": c.get("vid"),
+                                "observed_via_client_source": c.source_plugin,
+                                "switch_name": c.switch_name,
+                                "switch_port": c.port,
+                                "vlan_id": c.vlan_id,
                             },
                         }
                     )
@@ -169,17 +180,17 @@ class OrchestratorCoordinator:
         return all_obs
 
     async def run_discovery(self, *, probe_banners: bool = True) -> list[DiscoveredDevice]:
-        """Run LAN/controller discovery and refresh cached discovered devices."""
+        """Run all DiscoverySource plugins and correlate with all ClientSource plugins."""
+        sources = self.plugins.with_trait(DiscoverySource)
         results = await self.discovery_engine.discover(
             self.active_clients(),
-            include_arp=True,
-            probe_unmodeled_banners=probe_banners,
+            discovery_sources=sources,
+            probe_banners=probe_banners,
         )
         self._last_discovery_at = datetime.now(UTC)
         return results
 
     async def _maybe_run_discovery(self) -> None:
-        """Refresh discovery on startup and every 5 minutes (low Pi overhead)."""
         now = datetime.now(UTC)
         if (
             self._last_discovery_at is not None
@@ -192,7 +203,6 @@ class OrchestratorCoordinator:
             logger.exception("Discovery refresh failed")
 
     async def _maybe_push_heartbeat(self) -> None:
-        """Ping external dead-man's-switch URL (e.g. Healthchecks.io) if configured."""
         url = self.settings.heartbeat_url
         if not url:
             return
@@ -210,15 +220,12 @@ class OrchestratorCoordinator:
         except httpx.HTTPError:
             logger.warning("External heartbeat push failed (possible WAN outage)")
 
-    def active_clients(self) -> list[dict[str, object]]:
-        """Return latest observed active clients from controller drivers (e.g. Omada)."""
-        driver = self.registry.get("omada")
-        if isinstance(driver, OmadaOpenApiDriver):
-            out: list[dict[str, object]] = []
-            for clients in driver.last_clients_by_controller.values():
-                out.extend(clients)
-            return out
-        return []
+    def active_clients(self) -> list[ObservedClient]:
+        """Aggregate normalized active clients across ALL registered ClientSource plugins."""
+        out: list[ObservedClient] = []
+        for plugin in self.plugins.with_trait(ClientSource):
+            out.extend(plugin.cached_clients())
+        return out
 
     def _buffer_numeric_metrics(self, obs: DeviceObservation) -> None:
         pairs = [
@@ -264,7 +271,6 @@ class OrchestratorCoordinator:
         dev = self.bundle.device_map().get(cur.role_id)
         label = dev.identity.display_name if dev else cur.role_id
 
-        # 1. State transition UP/DEGRADED -> DOWN (with upstream root-cause attribution!)
         if prev is not None and prev.status != "down" and cur.status == "down":
             root_cause = self.bottleneck_engine.graph.find_root_cause_down(cur.role_id, down_roles)
             downstream = self.bottleneck_engine.graph.downstream_of(cur.role_id)
@@ -290,7 +296,6 @@ class OrchestratorCoordinator:
                 affected_downstream=downstream,
             )
 
-        # 2. Recovery transition DOWN -> UP
         if prev is not None and prev.status == "down" and cur.status == "up":
             self.recorder.record_incident(
                 role_id=cur.role_id,
@@ -300,7 +305,6 @@ class OrchestratorCoordinator:
                 plain_english_summary=f"{label} is reachable again.",
             )
 
-        # 3. Silent uptime reset detection (catches overnight power glitches / reboots!)
         if (
             prev is not None
             and prev.uptime_seconds is not None
@@ -319,7 +323,6 @@ class OrchestratorCoordinator:
                 suggested_next_check=f"Check mains circuit / UPS coverage for {label}.",
             )
 
-        # 4. UPS mains -> battery transition
         if prev is not None and prev.ups_on_battery is False and cur.ups_on_battery is True:
             self.recorder.record_incident(
                 role_id=cur.role_id,

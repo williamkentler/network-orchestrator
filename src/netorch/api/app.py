@@ -496,7 +496,11 @@ def create_app(
 
     @app.get("/api/v1/clients")
     async def clients() -> list[dict[str, Any]]:
-        return coordinator.active_clients()
+        return [c.model_dump(mode="json") for c in coordinator.active_clients()]
+
+    @app.get("/api/v1/plugins")
+    async def plugins() -> list[dict[str, Any]]:
+        return coordinator.plugins.list_manifests()
 
     @app.get("/api/v1/discovery")
     async def discovery() -> dict[str, Any]:

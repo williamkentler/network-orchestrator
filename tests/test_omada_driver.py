@@ -72,9 +72,9 @@ async def test_omada_token_refresh_and_uptime_reset_detection(tmp_path: Path) ->
                 dev.driver.name = "passive"
 
         recorder = FlightRecorder(tmp_path / "data")
-        registry = DriverRegistry()
+        registry = DriverRegistry(autoload_entrypoints=True)
         registry.register(OmadaOpenApiDriver(http_client=mock_client))
-        coord = OrchestratorCoordinator(bundle, recorder, AppSettings(), registry=registry)
+        coord = OrchestratorCoordinator(bundle, recorder, AppSettings(), plugin_manager=registry)
 
         # First poll triggers initial auth + -44112 refresh + reads uptime=10000
         await coord.poll_once()

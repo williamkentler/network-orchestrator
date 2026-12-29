@@ -56,6 +56,11 @@ MCP_TOOL_SPECS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "get_plugins",
+        "description": "List all loaded plugins with their quality tier, transport class, and implemented traits.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "get_active_clients",
         "description": "List currently active wired and wireless clients observed via controller APIs.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -140,8 +145,10 @@ async def dispatch_mcp_jsonrpc(
                     k: v.model_dump(mode="json") for k, v in recorder.observations.items()
                 },
             }
+        elif tool_name == "get_plugins":
+            data = coordinator.plugins.list_manifests()
         elif tool_name == "get_active_clients":
-            data = coordinator.active_clients()
+            data = [c.model_dump(mode="json") for c in coordinator.active_clients()]
         elif tool_name == "get_discovered_devices":
             if bool(args.get("refresh", False)):
                 await coordinator.run_discovery(probe_banners=True)

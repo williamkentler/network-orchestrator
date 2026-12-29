@@ -19,6 +19,7 @@ NETORCH_PORT_VAL="${NETORCH_PORT:-$(read_env_key NETORCH_PORT)}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${NETORCH_PORT_VAL:-8080}/healthz}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-30}"
 
+git -C "$APP_REPO_DIR" config core.fileMode false
 PREV_SHA="$(git -C "$APP_REPO_DIR" rev-parse HEAD)"
 echo "[netorch-update] Current app commit: ${PREV_SHA:0:8}"
 

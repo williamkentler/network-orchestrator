@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from netorch.config import load_site_bundle
-from netorch.engine.discovery import DiscoveryEngine, lookup_oui, parse_arp_output
+from netorch.engine.discovery import DiscoveryEngine, lookup_oui
+from netorch.plugins.lan_discovery import parse_arp_output
 
 
 def test_oui_lookup_known_and_randomized_macs() -> None:
@@ -61,7 +62,7 @@ async def test_discovery_separates_modeled_and_unmodeled_clients() -> None:
         },
     ]
 
-    results = await engine.discover(clients, include_arp=False, probe_unmodeled_banners=False)
+    results = await engine.discover(clients, discovery_sources=[], probe_banners=False)
     assert len(results) == 2
 
     unmodeled = [r for r in results if not r.is_modeled]

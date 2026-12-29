@@ -31,6 +31,11 @@ def test_fastapi_endpoints_and_burst_toggle(tmp_path: Path) -> None:
         assert r_disc.status_code == 200
         assert "unmodeled_count" in r_disc.json()
 
+        r_plugins = client.get("/api/v1/plugins")
+        assert r_plugins.status_code == 200
+        plugin_ids = {p["plugin_id"] for p in r_plugins.json()}
+        assert {"passive", "ping_probe", "omada", "nut_ups", "lan_discovery"} <= plugin_ids
+
         r_bn = client.get("/api/v1/bottlenecks")
         assert r_bn.status_code == 200
         findings = r_bn.json()

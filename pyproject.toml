@@ -32,6 +32,13 @@ dev = [
 [project.scripts]
 netorch = "netorch.cli:main"
 
+[project.entry-points."netorch.plugins"]
+passive = "netorch.plugins.passive:create_plugin"
+ping_probe = "netorch.plugins.ping_probe:create_plugin"
+omada = "netorch.plugins.omada:create_plugin"
+nut_ups = "netorch.plugins.nut_ups:create_plugin"
+lan_discovery = "netorch.plugins.lan_discovery:create_plugin"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/netorch"]
 
