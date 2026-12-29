@@ -105,23 +105,53 @@ export function Layer3Diagram({
     const gapX = 28;
     const ssidH = 42;
     const ssidGap = 8;
+    const ssidTopGap = 16;
 
-    const maxSsids = Math.max(...nets.map((n) => n.ssids?.length ?? 0), 0);
     const totalW = Math.max(820, nets.length * (boxW + gapX) + 48);
-    const ssidStackH = maxSsids > 0 ? 30 + maxSsids * (ssidH + ssidGap) : 0;
-    const totalH = 290 + ssidStackH;
-
     const inetPos = { x: totalW / 2 - 95, y: 18, w: 190, h: 48 };
     const rowW = nets.length * boxW + Math.max(0, nets.length - 1) * gapX;
     const startX = Math.max(24, (totalW - rowW) / 2);
-    const netPos: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    const netPos: Record<string, { x: number; y: number; w: number; h: number; stackBottomY: number }> = {};
 
+    let maxStackBottomY = 138 + boxH;
     nets.forEach((n, idx) => {
-      netPos[n.network_id] = { x: startX + idx * (boxW + gapX), y: 138, w: boxW, h: boxH };
+      const nSsids = n.ssids?.length ?? 0;
+      const stackBottomY =
+        nSsids > 0
+          ? 138 + boxH + ssidTopGap + nSsids * ssidH + (nSsids - 1) * ssidGap
+          : 138 + boxH;
+      if (stackBottomY > maxStackBottomY) maxStackBottomY = stackBottomY;
+      netPos[n.network_id] = {
+        x: startX + idx * (boxW + gapX),
+        y: 138,
+        w: boxW,
+        h: boxH,
+        stackBottomY,
+      };
     });
 
-    return { totalW, totalH, inetPos, netPos, ssidH, ssidGap };
-  }, [data.networks]);
+    const interSubnetRoutes = (data.routes ?? []).filter(
+      (r) => r.target_id !== 'internet' && netPos[r.source_id] && netPos[r.target_id],
+    );
+    const busStartY = maxStackBottomY + 28;
+    const laneStep = 34;
+    const totalH =
+      interSubnetRoutes.length > 0
+        ? busStartY + (interSubnetRoutes.length - 1) * laneStep + 34
+        : maxStackBottomY + 28;
+
+    return {
+      totalW,
+      totalH,
+      inetPos,
+      netPos,
+      ssidH,
+      ssidGap,
+      ssidTopGap,
+      busStartY,
+      laneStep,
+    };
+  }, [data.networks, data.routes]);
 
   if (!data.networks?.length) {
     return (
@@ -223,103 +253,135 @@ export function Layer3Diagram({
             </g>
 
             {/* Logical L3 Route / Boundary Edges */}
-            {(data.routes ?? []).map((edge: Layer3RouteEdge, idx: number) => {
-              const isToInternet = edge.target_id === 'internet';
-              const src = svgLayout.netPos[edge.source_id];
-              const dst = isToInternet ? svgLayout.inetPos : svgLayout.netPos[edge.target_id];
-              if (!src || !dst) return null;
+            {(() => {
+              const allRoutes = data.routes ?? [];
+              const internetRoutes = allRoutes.filter((r) => r.target_id === 'internet');
+              const interRoutes = allRoutes.filter((r) => r.target_id !== 'internet');
+              const stemOffsetTracker: Record<string, number> = {};
+              const nextOffset = (nid: string) => {
+                const count = stemOffsetTracker[nid] ?? 0;
+                stemOffsetTracker[nid] = count + 1;
+                const offsets = [0, -18, 18, -36, 36];
+                return offsets[count % offsets.length];
+              };
 
-              const stroke =
-                edge.route_type === 'uplink' || edge.route_type === 'nat'
-                  ? '#38bdf8'
-                  : edge.route_type === 'routed'
-                    ? '#22c55e'
-                    : edge.route_type === 'air_gapped'
-                      ? '#f59e0b'
-                      : '#818cf8';
-              const dash =
-                edge.route_type === 'air_gapped'
-                  ? '6 4'
-                  : edge.route_type === 'dual_homed'
-                    ? '3 3'
-                    : undefined;
-
-              if (isToInternet) {
-                const x1 = src.x + src.w / 2;
-                const y1 = src.y;
-                const x2 = dst.x + dst.w / 2;
-                const y2 = dst.y + dst.h;
-                const midY = (y1 + y2) / 2;
-                return (
-                  <g key={edge.edge_id}>
-                    <path
-                      d={`M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`}
-                      fill="none"
-                      stroke={stroke}
-                      strokeWidth={2}
-                    />
-                    <rect
-                      x={(x1 + x2) / 2 - 68}
-                      y={midY - 9}
-                      width={136}
-                      height={17}
-                      rx={4}
-                      fill="#0f172a"
-                      stroke={stroke}
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={(x1 + x2) / 2}
-                      y={midY + 3}
-                      textAnchor="middle"
-                      fill="#e2e8f0"
-                      fontSize={9}
-                      fontWeight={600}
-                    >
-                      {edge.label.length > 26 ? `${edge.label.slice(0, 25)}…` : edge.label}
-                    </text>
-                  </g>
-                );
-              }
-
-              // Inter-subnet horizontal arc (placed above the SSID stack or neatly below)
-              const x1 = src.x + src.w / 2;
-              const x2 = dst.x + dst.w / 2;
-              const yBase = svgLayout.totalH - 44;
-              const arcDepth = 22 + (idx % 2) * 16;
-              const midX = (x1 + x2) / 2;
               return (
-                <g key={edge.edge_id}>
-                  <path
-                    d={`M ${x1} ${yBase} Q ${midX} ${yBase + arcDepth}, ${x2} ${yBase}`}
-                    fill="none"
-                    stroke={stroke}
-                    strokeWidth={1.6}
-                    strokeDasharray={dash}
-                  />
-                  <rect
-                    x={midX - 78}
-                    y={yBase + arcDepth * 0.5 - 9}
-                    width={156}
-                    height={17}
-                    rx={4}
-                    fill="#0f172a"
-                    stroke={stroke}
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={midX}
-                    y={yBase + arcDepth * 0.5 + 3}
-                    textAnchor="middle"
-                    fill="#cbd5e1"
-                    fontSize={9}
-                    fontWeight={600}
-                  >
-                    {edge.label.length > 30 ? `${edge.label.slice(0, 29)}…` : edge.label}
-                  </text>
-                </g>
+                <>
+                  {internetRoutes.map((edge: Layer3RouteEdge) => {
+                    const src = svgLayout.netPos[edge.source_id];
+                    const dst = svgLayout.inetPos;
+                    if (!src) return null;
+                    const stroke = '#38bdf8';
+                    const x1 = src.x + src.w / 2;
+                    const y1 = src.y;
+                    const x2 = dst.x + dst.w / 2;
+                    const y2 = dst.y + dst.h;
+                    const midY = (y1 + y2) / 2;
+                    return (
+                      <g key={edge.edge_id}>
+                        <path
+                          d={`M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`}
+                          fill="none"
+                          stroke={stroke}
+                          strokeWidth={2}
+                        />
+                        <rect
+                          x={(x1 + x2) / 2 - 74}
+                          y={midY - 9}
+                          width={148}
+                          height={17}
+                          rx={4}
+                          fill="#0f172a"
+                          stroke={stroke}
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={(x1 + x2) / 2}
+                          y={midY + 3}
+                          textAnchor="middle"
+                          fill="#e2e8f0"
+                          fontSize={9}
+                          fontWeight={600}
+                        >
+                          {edge.label.length > 28 ? `${edge.label.slice(0, 27)}…` : edge.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {interRoutes.map((edge: Layer3RouteEdge, laneIdx: number) => {
+                    const src = svgLayout.netPos[edge.source_id];
+                    const dst = svgLayout.netPos[edge.target_id];
+                    if (!src || !dst) return null;
+
+                    const stroke =
+                      edge.route_type === 'routed'
+                        ? '#22c55e'
+                        : edge.route_type === 'air_gapped'
+                          ? '#f59e0b'
+                          : '#818cf8';
+                    const dash =
+                      edge.route_type === 'air_gapped'
+                        ? '6 4'
+                        : edge.route_type === 'dual_homed'
+                          ? '3 3'
+                          : undefined;
+
+                    const x1 = src.x + src.w / 2 + nextOffset(edge.source_id);
+                    const y1 = src.stackBottomY;
+                    const x2 = dst.x + dst.w / 2 + nextOffset(edge.target_id);
+                    const y2 = dst.stackBottomY;
+                    const laneY = svgLayout.busStartY + laneIdx * svgLayout.laneStep;
+                    const midX = (x1 + x2) / 2;
+                    const pillW = Math.min(220, Math.max(132, edge.label.length * 5.6 + 18));
+                    const r = 8;
+                    const dir = x2 >= x1 ? 1 : -1;
+                    const pathD = [
+                      `M ${x1} ${y1}`,
+                      `L ${x1} ${laneY - r}`,
+                      `Q ${x1} ${laneY} ${x1 + dir * r} ${laneY}`,
+                      `L ${x2 - dir * r} ${laneY}`,
+                      `Q ${x2} ${laneY} ${x2} ${laneY - r}`,
+                      `L ${x2} ${y2}`,
+                    ].join(' ');
+
+                    return (
+                      <g key={edge.edge_id}>
+                        <path
+                          d={pathD}
+                          fill="none"
+                          stroke={stroke}
+                          strokeWidth={1.7}
+                          strokeDasharray={dash}
+                        />
+                        <circle cx={x1} cy={y1} r={3} fill={stroke} />
+                        <circle cx={x2} cy={y2} r={3} fill={stroke} />
+                        <rect
+                          x={midX - pillW / 2}
+                          y={laneY - 9}
+                          width={pillW}
+                          height={18}
+                          rx={4}
+                          fill="#0f172a"
+                          stroke={stroke}
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={midX}
+                          y={laneY + 3}
+                          textAnchor="middle"
+                          fill="#e2e8f0"
+                          fontSize={9.2}
+                          fontWeight={600}
+                        >
+                          {edge.label.length > 36 ? `${edge.label.slice(0, 35)}…` : edge.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </>
               );
-            })}
+            })()}
 
             {/* Subnet / VLAN Nodes + Attached Wireless SSID Sub-Boxes */}
             {data.networks.map((net) => {
