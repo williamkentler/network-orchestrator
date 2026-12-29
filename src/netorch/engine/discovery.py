@@ -1,4 +1,4 @@
-"""Vendor-neutral Discovery Aggregator combining ClientSource & DiscoverySource plugins."""
+"""Vendor-neutral Discovery Aggregator combining multi-source clients & DiscoverySource plugins."""
 
 from __future__ import annotations
 
@@ -8,10 +8,9 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from ..models import SiteBundle
-from ..plugins import DiscoveryFact, DiscoverySource, ObservedClient
+from ..plugins import DiscoveryContext, DiscoveryFact, DiscoverySource, ObservedClient
 from ..redaction import redact_data
 
-# Compact IEEE OUI prefix table (uppercase XX:XX:XX -> (vendor_name, likely_category))
 OUI_VENDORS: dict[str, tuple[str, str]] = {
     "74:FE:CE": ("TP-Link", "network"),
     "3C:64:CF": ("TP-Link", "network"),
@@ -62,7 +61,7 @@ OUI_VENDORS: dict[str, tuple[str, str]] = {
 
 
 class DiscoveredDevice(BaseModel):
-    """Unified discovery record correlated across all ClientSource & DiscoverySource plugins."""
+    """Unified discovery record correlated across all multi-source clients & DiscoverySource plugins."""
 
     mac_address: str
     ip_address: str | None = None
@@ -94,7 +93,6 @@ def normalize_mac(mac: str | None) -> str | None:
 
 
 def lookup_oui(mac: str) -> tuple[str, str]:
-    """Return (vendor_name, category) for a normalized MAC address."""
     norm = normalize_mac(mac)
     if not norm:
         return ("Unknown", "unknown")
@@ -104,6 +102,41 @@ def lookup_oui(mac: str) -> tuple[str, str]:
     if norm[1] in ("2", "6", "A", "E"):
         return ("Randomized / Private MAC (Mobile/Laptop)", "client_random_mac")
     return ("Unknown", "unknown")
+
+
+def merge_observed_clients(clients: list[ObservedClient]) -> list[ObservedClient]:
+    """Field-level merge of ObservedClient records by MAC across heterogeneous plugins.
+
+    Combines e.g. router DHCP leases (IP + hostname) with AP wireless stations (SSID + signal)
+    and managed switch ports (switch_name + port + vlan_id) without last-writer-wins data loss.
+    """
+    by_mac: dict[str, ObservedClient] = {}
+    for c in clients:
+        mac = normalize_mac(c.mac_address)
+        if not mac:
+            continue
+        cur = by_mac.get(mac)
+        if cur is None:
+            by_mac[mac] = c.model_copy(update={"mac_address": mac})
+            continue
+        by_mac[mac] = cur.model_copy(
+            update={
+                "ip_address": cur.ip_address or c.ip_address,
+                "name": cur.name or c.name,
+                "wireless": cur.wireless or c.wireless,
+                "ssid": cur.ssid or c.ssid,
+                "ap_name": cur.ap_name or c.ap_name,
+                "switch_name": cur.switch_name or c.switch_name,
+                "switch_mac": cur.switch_mac or c.switch_mac,
+                "port": cur.port if cur.port is not None else c.port,
+                "vlan_id": cur.vlan_id if cur.vlan_id is not None else c.vlan_id,
+                "signal_level": cur.signal_level if cur.signal_level is not None else c.signal_level,
+                "uptime_seconds": max(cur.uptime_seconds or 0, c.uptime_seconds or 0) or None,
+                "active": cur.active or c.active,
+                "observed_at": max(cur.observed_at, c.observed_at),
+            }
+        )
+    return list(by_mac.values())
 
 
 class DiscoveryEngine:
@@ -133,7 +166,7 @@ class DiscoveryEngine:
         by_mac_role, by_ip_role = self._modeled_lookups()
         merged: dict[str, DiscoveredDevice] = {}
 
-        # 1. Ingest normalized clients from all ClientSource plugins
+        # 1. Ingest and field-merge clients from all multi-source observers
         for item in clients:
             if isinstance(item, ObservedClient):
                 c = item
@@ -145,6 +178,7 @@ class DiscoveryEngine:
                     mac_address=mac_raw,
                     ip_address=str(item.get("ip") or item.get("ip_address") or "") or None,
                     name=str(item.get("name") or "") or None,
+                    wireless=bool(item.get("wireless", False)),
                     switch_name=str(item.get("switch_name") or "") or None,
                     port=item.get("port"),
                     ap_name=str(item.get("ap_name") or "") or None,
@@ -157,37 +191,62 @@ class DiscoveryEngine:
             mac = normalize_mac(c.mac_address)
             if not mac:
                 continue
-            vendor, cat = lookup_oui(mac)
-            role_id = by_mac_role.get(mac) or (by_ip_role.get(c.ip_address) if c.ip_address else None)
-            merged[mac] = DiscoveredDevice(
-                mac_address=mac,
-                ip_address=c.ip_address,
-                hostname=c.name,
-                vendor=vendor,
-                likely_category=cat,
-                modeled_role_id=role_id,
-                is_modeled=role_id is not None,
-                sources=[f"clients:{c.source_plugin}"],
-                switch_name=c.switch_name,
-                switch_port=c.port,
-                ap_name=c.ap_name,
-                ssid=c.ssid,
-                vlan_id=c.vlan_id,
-                uptime_seconds=c.uptime_seconds,
-            )
+            src_tag = f"clients:{c.source_plugin}"
+            existing = merged.get(mac)
+            if existing is None:
+                vendor, cat = lookup_oui(mac)
+                role_id = by_mac_role.get(mac) or (by_ip_role.get(c.ip_address) if c.ip_address else None)
+                merged[mac] = DiscoveredDevice(
+                    mac_address=mac,
+                    ip_address=c.ip_address,
+                    hostname=c.name,
+                    vendor=vendor,
+                    likely_category=cat,
+                    modeled_role_id=role_id,
+                    is_modeled=role_id is not None,
+                    sources=[src_tag],
+                    switch_name=c.switch_name,
+                    switch_port=c.port,
+                    ap_name=c.ap_name,
+                    ssid=c.ssid,
+                    vlan_id=c.vlan_id,
+                    uptime_seconds=c.uptime_seconds,
+                )
+            else:
+                if not existing.ip_address and c.ip_address:
+                    existing.ip_address = c.ip_address
+                if not existing.hostname and c.name:
+                    existing.hostname = c.name
+                if not existing.switch_name and c.switch_name:
+                    existing.switch_name = c.switch_name
+                if existing.switch_port is None and c.port is not None:
+                    existing.switch_port = c.port
+                if not existing.ap_name and c.ap_name:
+                    existing.ap_name = c.ap_name
+                if not existing.ssid and c.ssid:
+                    existing.ssid = c.ssid
+                if existing.vlan_id is None and c.vlan_id is not None:
+                    existing.vlan_id = c.vlan_id
+                if c.uptime_seconds and (existing.uptime_seconds or 0) < c.uptime_seconds:
+                    existing.uptime_seconds = c.uptime_seconds
+                if src_tag not in existing.sources:
+                    existing.sources.append(src_tag)
+                if not existing.is_modeled and existing.ip_address in by_ip_role:
+                    existing.modeled_role_id = by_ip_role[existing.ip_address]
+                    existing.is_modeled = True
 
-        # 2. Collect facts from all registered DiscoverySource plugins
-        known_unmodeled_ips = [
-            (d.mac_address, d.ip_address)
-            for d in merged.values()
-            if not d.is_modeled and d.ip_address is not None
-        ]
+        # 2. Collect facts from all registered DiscoverySource plugins via DiscoveryContext
+        ctx = DiscoveryContext(
+            known_unmodeled_ips=[
+                (d.mac_address, d.ip_address)
+                for d in merged.values()
+                if not d.is_modeled and d.ip_address is not None
+            ],
+            active_probing_allowed=probe_banners,
+        )
         all_facts: list[DiscoveryFact] = []
         for source_plugin in discovery_sources or []:
-            facts = await source_plugin.collect_facts(
-                known_ips_to_probe=known_unmodeled_ips,
-                probe_banners=probe_banners,
-            )
+            facts = await source_plugin.collect_facts(ctx)
             all_facts.extend(facts)
 
         for fact in all_facts:

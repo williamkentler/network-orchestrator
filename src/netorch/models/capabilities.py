@@ -1,4 +1,4 @@
-"""Runtime-probed capability, assurance, and driver quality models."""
+"""Runtime-probed capability, assurance, canonical CapabilityKey, and driver quality models."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ class ManagementScope(StrEnum):
 class TransportClass(StrEnum):
     LOCAL_API = "local_api"
     LOCAL_RPC = "local_rpc"
+    LOCAL_SSH = "local_ssh"
     LOCAL_POLLING = "local_polling"
     SNMP_READONLY = "snmp_readonly"
     ICMP_PROBE = "icmp_probe"
@@ -42,6 +43,25 @@ class AssuranceLevel(StrEnum):
     VERIFIED = "verified"  # Probed directly via official API / RPC / NUT
     INFERRED = "inferred"  # Derived from ICMP, ARP, uptime, or topology
     BEST_EFFORT = "best_effort"  # Legacy / manual / quirk-declared
+
+
+class CapabilityKey(StrEnum):
+    """Canonical capability keys shared across BottleneckEngine and all plugins."""
+
+    ROUTING_VLANS = "routing.vlans"
+    VLAN_8021Q = "vlan.8021q"
+    VLAN_LAN_CRUD = "vlan.lan_crud"
+    QOS_UPLOAD_SHAPING = "qos.upload_shaping"
+    DHCP_SERVER = "dhcp.server"
+    WLAN_MULTI_SSID = "wlan.multi_ssid"
+    WLAN_SSID_CRUD = "wlan.ssid_crud"
+    WLAN_VLAN_TAGGING = "wlan.vlan_tagging"
+    WAN_MULTI_WAN_FAILOVER = "wan.multi_wan_failover"
+    POE_CONTROL = "poe.control"
+    POWER_UPS_TELEMETRY = "power.ups_telemetry"
+    CONTROLLER_OPEN_API = "controller.open_api"
+    OBSERVABILITY_REACHABILITY = "observability.reachability"
+    OBSERVABILITY_CLIENTS = "observability.clients"
 
 
 class CapabilitySupport(BaseModel):
@@ -61,11 +81,11 @@ class CapabilityProfile(BaseModel):
     quality_tier: DriverQualityTier = DriverQualityTier.BRONZE
     management_scope: ManagementScope = ManagementScope.PASSIVE_TWIN
     transport_class: TransportClass = TransportClass.PASSIVE
-    operating_mode: str | None = None  # e.g., "router", "bridge", "controller_adopted"
+    operating_mode: str | None = None
     atomic_rollback: bool = False
     probed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     capabilities: dict[str, CapabilitySupport] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
 
-    def support_for(self, capability_key: str) -> CapabilitySupport:
-        return self.capabilities.get(capability_key, CapabilitySupport())
+    def support_for(self, capability_key: CapabilityKey | str) -> CapabilitySupport:
+        return self.capabilities.get(str(capability_key), CapabilitySupport())

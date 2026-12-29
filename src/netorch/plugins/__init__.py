@@ -1,44 +1,69 @@
-"""Composable Plugin Architecture for network-orchestrator.
-
-Core interacts strictly through ``PluginManager`` and the six Trait Protocols below
-with zero concrete vendor imports. External packages can register plugins via the
-``netorch.plugins`` Python entry-point group.
-"""
+"""Composable Plugin Architecture for network-orchestrator."""
 
 from .contracts import (
+    PLUGIN_API_VERSION,
     ActionExecutor,
     ActionRequest,
     ActionResult,
+    ActionSpec,
+    ApplyResult,
+    AuthError,
     BasePlugin,
     CapabilityProber,
     ChangePlan,
-    ClientSource,
+    ConfigError,
+    ConnectionTestResult,
+    DiscoveryContext,
     DiscoveryFact,
     DiscoverySource,
+    IntentApplier,
     IntentPlanner,
+    LockoutRiskError,
     ObservationBatch,
     ObservedClient,
+    PluginDescriptor,
+    PluginError,
     PluginManifest,
+    RateLimitError,
+    ResourceDiff,
+    SchemaMismatchError,
     StateObserver,
+    TransportError,
+    UnsupportedCapabilityError,
     plugin_traits,
 )
 from .manager import PluginManager
 
 __all__ = [
+    "PLUGIN_API_VERSION",
     "ActionExecutor",
     "ActionRequest",
     "ActionResult",
+    "ActionSpec",
+    "ApplyResult",
+    "AuthError",
     "BasePlugin",
     "CapabilityProber",
     "ChangePlan",
-    "ClientSource",
+    "ConfigError",
+    "ConnectionTestResult",
+    "DiscoveryContext",
     "DiscoveryFact",
     "DiscoverySource",
+    "IntentApplier",
     "IntentPlanner",
+    "LockoutRiskError",
     "ObservationBatch",
     "ObservedClient",
+    "PluginDescriptor",
+    "PluginError",
     "PluginManager",
     "PluginManifest",
+    "RateLimitError",
+    "ResourceDiff",
+    "SchemaMismatchError",
     "StateObserver",
+    "TransportError",
+    "UnsupportedCapabilityError",
     "plugin_traits",
 ]

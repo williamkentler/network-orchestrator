@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .capabilities import CapabilitySupport
 from .identity import DeviceIdentity
@@ -136,6 +136,19 @@ class TopologySpec(BaseModel):
     devices: list[DeviceSpec] = Field(default_factory=list)
     links: list[LinkSpec] = Field(default_factory=list)
     power_links: list[PowerLinkSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def ensure_unique_role_ids(self) -> TopologySpec:
+        seen: set[str] = set()
+        dupes: list[str] = []
+        for dev in self.devices:
+            rid = dev.identity.role_id
+            if rid in seen:
+                dupes.append(rid)
+            seen.add(rid)
+        if dupes:
+            raise ValueError(f"Duplicate device role_id(s) in topology.yaml: {', '.join(sorted(set(dupes)))}")
+        return self
 
 
 class SiteBundle(BaseModel):

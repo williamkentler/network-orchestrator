@@ -1,12 +1,8 @@
 """Capability & Bottleneck Surfacing Engine + Directed Topology Graph.
 
-Combines:
-1. Runtime-probed (plus small quirk-override) ``CapabilityProfile`` per device
-2. Directed network uplink graph (``downstream -> upstream``) and power graph
-3. Desired site goals (``CriticalGoalSpec``)
-
-Produces plain-English bottleneck attributions, downstream impact counts, manual
-workarounds, and concrete What-If upgrade advisories.
+Uses canonical ``CapabilityKey`` constants, honest worst-assurance propagation, and
+never reports false ``ready`` + ``VERIFIED`` when no devices are in scope or capabilities
+are unprobed.
 """
 
 from __future__ import annotations
@@ -16,11 +12,13 @@ from collections import deque
 from ..models import (
     AssuranceLevel,
     BottleneckFinding,
+    CapabilityKey,
     CapabilityProfile,
     CriticalGoalSpec,
     DeviceRole,
     DeviceSpec,
     LinkMedium,
+    LinkSpec,
     SiteBundle,
     WhatIfUpgrade,
 )
@@ -48,8 +46,10 @@ class TopologyGraph:
             if plink.poe_from:
                 self.poe_parent_by_device[plink.device] = plink.poe_from
 
+    def upstream_of(self, role_id: str) -> list[str]:
+        return sorted(self.upstream_by_child.get(role_id, []))
+
     def downstream_of(self, role_id: str) -> list[str]:
-        """Return all transitive downstream role_ids depending on ``role_id``."""
         visited: set[str] = set()
         queue: deque[str] = deque(self.children_by_upstream.get(role_id, []))
         while queue:
@@ -80,7 +80,6 @@ class TopologyGraph:
         return highest_down
 
     def is_ups_protected(self, role_id: str) -> bool:
-        """Return True if device is powered by a UPS (directly or via PoE from a UPS-backed switch)."""
         visited: set[str] = set()
         cur = role_id
         while cur and cur not in visited:
@@ -142,7 +141,17 @@ class BottleneckEngine:
             if d.domain in goal.scope_domains or d.domain == "wan"
         ]
 
-    def _worst_assurance(self, profiles: list[CapabilityProfile], cap_key: str) -> AssuranceLevel:
+    def _scope_links(self, scoped_ids: set[str]) -> list[LinkSpec]:
+        return [
+            link
+            for link in self.bundle.topology.links
+            if link.upstream in scoped_ids or link.downstream in scoped_ids
+        ]
+
+    @staticmethod
+    def _worst_assurance(profiles: list[CapabilityProfile], cap_key: CapabilityKey) -> AssuranceLevel:
+        if not profiles:
+            return AssuranceLevel.INFERRED
         levels = [p.support_for(cap_key).assurance for p in profiles]
         if AssuranceLevel.BEST_EFFORT in levels:
             return AssuranceLevel.BEST_EFFORT
@@ -154,15 +163,18 @@ class BottleneckEngine:
         self, goal: CriticalGoalSpec, probed: dict[str, CapabilityProfile]
     ) -> BottleneckFinding:
         scoped = self._scope_devices(goal)
+        scoped_ids = {d.identity.role_id for d in scoped}
         blockers: list[str] = []
         degraders: list[str] = []
         downstream: set[str] = set()
         notes: list[str] = []
+        checked_profiles: list[CapabilityProfile] = []
 
         for dev in scoped:
             prof = self._effective_profile(dev, probed)
             if dev.role == DeviceRole.GATEWAY and dev.domain in ("it", "wan"):
-                sup = prof.support_for("routing.vlans")
+                checked_profiles.append(prof)
+                sup = prof.support_for(CapabilityKey.ROUTING_VLANS)
                 if sup.level in ("none", "unknown"):
                     blockers.append(dev.identity.role_id)
                     downstream.update(self.graph.downstream_of(dev.identity.role_id))
@@ -176,25 +188,29 @@ class BottleneckEngine:
                     f"{dev.identity.display_name} ({dev.identity.role_id}) is unmanaged and cannot enforce VLAN isolation"
                 )
             elif dev.role in (DeviceRole.CORE_SWITCH, DeviceRole.EDGE_SWITCH):
-                sup = prof.support_for("vlan.8021q")
+                sup = prof.support_for(CapabilityKey.VLAN_8021Q)
                 if sup.level == "none":
                     degraders.append(dev.identity.role_id)
                     downstream.update(self.graph.downstream_of(dev.identity.role_id))
+                    notes.append(
+                        f"{dev.identity.display_name} ({dev.identity.role_id}) lacks 802.1Q VLAN tagging"
+                    )
 
-        for link in self.bundle.topology.links:
+        for link in self._scope_links(scoped_ids):
             if not link.vlan_transparent:
                 degraders.append(link.downstream)
                 downstream.update(self.graph.downstream_of(link.downstream))
                 notes.append(f"Link '{link.link_id}' ({link.medium}) is not VLAN-transparent")
 
         limiting = sorted(set(blockers + degraders))
+        assurance = self._worst_assurance(checked_profiles, CapabilityKey.ROUTING_VLANS)
         if blockers:
             primary = blockers[0]
             return BottleneckFinding(
                 goal_id=goal.goal_id,
                 goal_title=goal.title,
                 status="blocked",
-                assurance=AssuranceLevel.INFERRED,
+                assurance=assurance,
                 limiting_devices=limiting,
                 affected_downstream=sorted(downstream),
                 plain_english_reason="; ".join(notes) + ".",
@@ -214,7 +230,7 @@ class BottleneckEngine:
                 goal_id=goal.goal_id,
                 goal_title=goal.title,
                 status="degraded",
-                assurance=AssuranceLevel.INFERRED,
+                assurance=assurance,
                 limiting_devices=limiting,
                 affected_downstream=sorted(downstream),
                 plain_english_reason="Core gateway supports VLANs, but downstream devices degrade isolation: "
@@ -226,11 +242,19 @@ class BottleneckEngine:
                     unlocks=["End-to-end 802.1Q VLAN tagging on downstream ports"],
                 ),
             )
+        if not checked_profiles:
+            return BottleneckFinding(
+                goal_id=goal.goal_id,
+                goal_title=goal.title,
+                status="degraded",
+                assurance=AssuranceLevel.INFERRED,
+                plain_english_reason="No in-scope gateway found to verify 802.1Q VLAN routing.",
+            )
         return BottleneckFinding(
             goal_id=goal.goal_id,
             goal_title=goal.title,
             status="ready",
-            assurance=AssuranceLevel.VERIFIED,
+            assurance=assurance,
             plain_english_reason="All in-scope gateways, switches, and links support 802.1Q VLAN segmentation.",
         )
 
@@ -239,13 +263,23 @@ class BottleneckEngine:
     ) -> BottleneckFinding:
         scoped = self._scope_devices(goal)
         gateways = [d for d in scoped if d.role == DeviceRole.GATEWAY]
+        if not gateways:
+            return BottleneckFinding(
+                goal_id=goal.goal_id,
+                goal_title=goal.title,
+                status="degraded",
+                assurance=AssuranceLevel.INFERRED,
+                plain_english_reason="No gateway modeled in scope to verify upload QoS.",
+            )
+
+        profiles = [self._effective_profile(gw, probed) for gw in gateways]
+        assurance = self._worst_assurance(profiles, CapabilityKey.QOS_UPLOAD_SHAPING)
         blockers: list[str] = []
         notes: list[str] = []
         downstream: set[str] = set()
 
-        for gw in gateways:
-            prof = self._effective_profile(gw, probed)
-            sup = prof.support_for("qos.upload_shaping")
+        for gw, prof in zip(gateways, profiles, strict=True):
+            sup = prof.support_for(CapabilityKey.QOS_UPLOAD_SHAPING)
             if sup.level in ("none", "unknown"):
                 blockers.append(gw.identity.role_id)
                 downstream.update(self.graph.downstream_of(gw.identity.role_id))
@@ -259,7 +293,7 @@ class BottleneckEngine:
                 goal_id=goal.goal_id,
                 goal_title=goal.title,
                 status="blocked",
-                assurance=AssuranceLevel.INFERRED,
+                assurance=assurance,
                 limiting_devices=blockers,
                 affected_downstream=sorted(downstream),
                 plain_english_reason="; ".join(notes) + ".",
@@ -277,7 +311,7 @@ class BottleneckEngine:
             goal_id=goal.goal_id,
             goal_title=goal.title,
             status="ready",
-            assurance=AssuranceLevel.VERIFIED,
+            assurance=assurance,
             plain_english_reason="In-scope gateways support upload QoS / bandwidth reservation.",
         )
 
@@ -292,11 +326,14 @@ class BottleneckEngine:
             DeviceRole.INTER_BUILDING_LINK,
         }
         scoped = self._scope_devices(goal)
+        scoped_ids = {d.identity.role_id for d in scoped}
         unprotected: list[str] = []
         powerline_notes: list[str] = []
         downstream: set[str] = set()
 
         for dev in scoped:
+            if dev.location == "external":
+                continue
             is_critical = dev.role in critical_roles or bool(dev.critical_tags)
             if not is_critical:
                 continue
@@ -304,7 +341,7 @@ class BottleneckEngine:
                 unprotected.append(dev.identity.role_id)
                 downstream.update(self.graph.downstream_of(dev.identity.role_id))
 
-        for link in self.bundle.topology.links:
+        for link in self._scope_links(scoped_ids):
             if link.medium == LinkMedium.POWERLINE:
                 powerline_notes.append(
                     f"Link '{link.link_id}' uses mains Powerline adapters (drops on power glitches and CANNOT sit behind a UPS)"
@@ -340,14 +377,15 @@ class BottleneckEngine:
             goal_id=goal.goal_id,
             goal_title=goal.title,
             status="ready",
-            assurance=AssuranceLevel.VERIFIED,
+            assurance=AssuranceLevel.INFERRED,
             plain_english_reason="All critical core devices are UPS-protected with no mains-dependent Powerline links.",
         )
 
     def _eval_backbone_reliability(
         self, goal: CriticalGoalSpec, probed: dict[str, CapabilityProfile]
     ) -> BottleneckFinding:
-        fragile_links = [l for l in self.bundle.topology.links if l.medium in FRAGILE_MEDIA]
+        scoped_ids = {d.identity.role_id for d in self._scope_devices(goal)}
+        fragile_links = [l for l in self._scope_links(scoped_ids) if l.medium in FRAGILE_MEDIA]
         if not fragile_links:
             return BottleneckFinding(
                 goal_id=goal.goal_id,
@@ -380,7 +418,7 @@ class BottleneckEngine:
             + f". A drop here segments {len(downstream)} downstream device(s).",
             what_if_upgrade=WhatIfUpgrade(
                 target_role_id=fragile_links[0].link_id,
-                action="Replace Powerline / legacy cable backbone with direct Cat6 inside building and OS2 single-mode fibre between buildings (into existing switch SFP ports)",
+                action="Replace Powerline / legacy cable backbone with structured Cat6 inside building and OS2 single-mode fibre between buildings (into switch SFP ports)",
                 unlocks=[
                     "Eliminates inter-building segmentation during power glitches",
                     "Removes electrical ground-loop risk and unlocks 1G/10G+ expansion",
@@ -393,12 +431,21 @@ class BottleneckEngine:
     ) -> BottleneckFinding:
         scoped = self._scope_devices(goal)
         gateways = [d for d in scoped if d.role == DeviceRole.GATEWAY]
+        if not gateways:
+            return BottleneckFinding(
+                goal_id=goal.goal_id,
+                goal_title=goal.title,
+                status="degraded",
+                assurance=AssuranceLevel.INFERRED,
+                plain_english_reason="No gateway modeled in scope to verify automated DHCP.",
+            )
+        profiles = [self._effective_profile(gw, probed) for gw in gateways]
+        assurance = self._worst_assurance(profiles, CapabilityKey.DHCP_SERVER)
         blockers: list[str] = []
         notes: list[str] = []
 
-        for gw in gateways:
-            prof = self._effective_profile(gw, probed)
-            sup = prof.support_for("dhcp.server")
+        for gw, prof in zip(gateways, profiles, strict=True):
+            sup = prof.support_for(CapabilityKey.DHCP_SERVER)
             if sup.level in ("none", "read_only", "unknown"):
                 blockers.append(gw.identity.role_id)
                 notes.append(
@@ -411,13 +458,13 @@ class BottleneckEngine:
                 goal_id=goal.goal_id,
                 goal_title=goal.title,
                 status="blocked",
-                assurance=AssuranceLevel.BEST_EFFORT,
+                assurance=assurance,
                 limiting_devices=blockers,
                 plain_english_reason="; ".join(notes) + ".",
                 manual_workaround="Use guided manual DHCP checklist on the gateway web UI, or disable gateway DHCP and offload DHCP to a managed router/server.",
                 what_if_upgrade=WhatIfUpgrade(
                     target_role_id=blockers[0],
-                    action=f"Bridge '{blockers[0]}' and delegate DHCP to a Tier-1 managed gateway (Omada/OpenWrt)",
+                    action=f"Bridge '{blockers[0]}' and delegate DHCP to a Tier-1 managed gateway",
                     unlocks=["Automated static DHCP reservations & per-VLAN DHCP scopes"],
                 ),
             )
@@ -425,8 +472,8 @@ class BottleneckEngine:
             goal_id=goal.goal_id,
             goal_title=goal.title,
             status="ready",
-            assurance=AssuranceLevel.VERIFIED,
-            plain_english_reason="Active gateway exposes a verified Tier-1 DHCP automation API.",
+            assurance=assurance,
+            plain_english_reason="Active gateway exposes a Tier-1 DHCP automation API.",
         )
 
     def _eval_cross_provider_ssid(
@@ -437,16 +484,33 @@ class BottleneckEngine:
             d
             for d in scoped
             if d.role == DeviceRole.ACCESS_POINT
-            or (d.role == DeviceRole.GATEWAY and d.operating_mode == "router_with_ap")
+            or (
+                d.role == DeviceRole.GATEWAY
+                and (
+                    d.operating_mode == "router_with_ap"
+                    or self._effective_profile(d, probed).support_for(CapabilityKey.WLAN_MULTI_SSID).level
+                    != "unknown"
+                )
+            )
         ]
+        if not wifi_devices:
+            return BottleneckFinding(
+                goal_id=goal.goal_id,
+                goal_title=goal.title,
+                status="degraded",
+                assurance=AssuranceLevel.INFERRED,
+                plain_english_reason="No Wi-Fi access points modeled in scope.",
+            )
+
+        profiles = [self._effective_profile(dev, probed) for dev in wifi_devices]
+        assurance = self._worst_assurance(profiles, CapabilityKey.WLAN_MULTI_SSID)
         blockers: list[str] = []
         providers: set[str] = set()
         notes: list[str] = []
 
-        for dev in wifi_devices:
-            prof = self._effective_profile(dev, probed)
+        for dev, prof in zip(wifi_devices, profiles, strict=True):
             providers.add(dev.managed_by or dev.driver.name)
-            sup = prof.support_for("wlan.multi_ssid")
+            sup = prof.support_for(CapabilityKey.WLAN_MULTI_SSID)
             if sup.level in ("none", "read_only", "unknown"):
                 blockers.append(dev.identity.role_id)
                 notes.append(
@@ -458,7 +522,7 @@ class BottleneckEngine:
                 goal_id=goal.goal_id,
                 goal_title=goal.title,
                 status="degraded",
-                assurance=AssuranceLevel.INFERRED,
+                assurance=assurance,
                 limiting_devices=blockers,
                 plain_english_reason="; ".join(notes) + ".",
                 manual_workaround="Disable built-in Wi-Fi on consumer/legacy routers so all clients associate through managed APs.",
@@ -477,7 +541,7 @@ class BottleneckEngine:
             goal_id=goal.goal_id,
             goal_title=goal.title,
             status="ready",
-            assurance=AssuranceLevel.VERIFIED,
+            assurance=assurance,
             plain_english_reason=f"All {len(wifi_devices)} Wi-Fi device(s) support centrally managed SSIDs.{roaming_note}",
         )
 
@@ -486,9 +550,10 @@ class BottleneckEngine:
     ) -> BottleneckFinding:
         scoped = self._scope_devices(goal)
         gateways = [d for d in scoped if d.role == DeviceRole.GATEWAY]
+        profiles = [self._effective_profile(gw, probed) for gw in gateways]
+        assurance = self._worst_assurance(profiles, CapabilityKey.WAN_MULTI_WAN_FAILOVER)
         has_verified_failover = any(
-            self._effective_profile(gw, probed).support_for("wan.multi_wan_failover").level == "full"
-            for gw in gateways
+            p.support_for(CapabilityKey.WAN_MULTI_WAN_FAILOVER).level == "full" for p in profiles
         )
         if not has_verified_failover:
             target = gateways[0].identity.role_id if gateways else "wan-gateway"
@@ -496,7 +561,7 @@ class BottleneckEngine:
                 goal_id=goal.goal_id,
                 goal_title=goal.title,
                 status="blocked",
-                assurance=AssuranceLevel.INFERRED,
+                assurance=assurance,
                 limiting_devices=[g.identity.role_id for g in gateways],
                 plain_english_reason="No gateway with verified, carrier-diverse Multi-WAN / 4G failover is active.",
                 what_if_upgrade=WhatIfUpgrade(
@@ -504,7 +569,7 @@ class BottleneckEngine:
                     action="Deploy a Multi-WAN gateway with a dedicated 4G/5G bridge modem on a diverse cellular carrier",
                     unlocks=[
                         "Automatic WAN failover across ISP/street outages",
-                        "Out-of-band alerting & remote Tailscale access when primary broadband drops",
+                        "Out-of-band alerting & remote overlay access when primary broadband drops",
                     ],
                 ),
             )
@@ -512,6 +577,6 @@ class BottleneckEngine:
             goal_id=goal.goal_id,
             goal_title=goal.title,
             status="ready",
-            assurance=AssuranceLevel.VERIFIED,
+            assurance=assurance,
             plain_english_reason="Multi-WAN failover capability is verified on the site gateway.",
         )

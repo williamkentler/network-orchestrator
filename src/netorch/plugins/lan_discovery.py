@@ -1,14 +1,15 @@
 """Built-in LAN Discovery plugin implementing the ``DiscoverySource`` trait.
 
-Contributes vendor-neutral ``DiscoveryFact`` entries from:
-- Local OS ARP / neighbor table (``ip neigh`` on Linux, ``arp -a`` on Windows)
-- Safe read-only HTTP banner/title checks (GET / only, never sends credentials)
-- Zero-dependency SNMPv2c ``sysDescr.0`` UDP query
+Hardened against SSRF and subprocess leaks:
+- Strictly restricts HTTP/SNMP banner probes to RFC 1918 private LAN IPv4 addresses
+  (blocks loopback 127.0.0.0/8, link-local/metadata 169.254.0.0/16, multicast, and public IPs).
+- Kills and reaps timed-out ``ip neigh`` / ``arp`` subprocesses cleanly.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import platform
 import re
 import socket
@@ -16,7 +17,7 @@ import socket
 import httpx
 
 from ..models import DriverQualityTier, ManagementScope, TransportClass
-from .contracts import BasePlugin, DiscoveryFact, PluginManifest
+from .contracts import BasePlugin, DiscoveryContext, DiscoveryFact, PluginManifest
 
 _LINUX_NEIGH_RE = re.compile(
     r"^(\d+\.\d+\.\d+\.\d+)\s+dev\s+\S+\s+lladdr\s+([0-9a-fA-F:]{17})\s+(\S+)"
@@ -24,10 +25,29 @@ _LINUX_NEIGH_RE = re.compile(
 _WIN_ARP_RE = re.compile(r"^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F-]{17})\s+(\S+)")
 _HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 
+_RFC1918_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+
 # Minimal SNMPv2c GET request for community "public", OID 1.3.6.1.2.1.1.1.0 (sysDescr.0)
 _SNMPV2C_SYSDESCR_REQ = bytes.fromhex(
     "302902010104067075626c6963a01c020412345678020100020100300e300c06082b060102010101000500"
 )
+
+
+def is_allowed_lan_probe_ip(ip_str: str) -> bool:
+    """SSRF guard: allow strictly RFC 1918 private LAN IPv4 literals only."""
+    try:
+        ip = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+    if not isinstance(ip, ipaddress.IPv4Address):
+        return False
+    if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return False
+    return any(ip in net for net in _RFC1918_NETS)
 
 
 def normalize_mac(mac: str | None) -> str | None:
@@ -59,6 +79,7 @@ async def read_local_arp_table() -> list[dict[str, str]]:
     """Read local OS neighbor table without requiring root privileges."""
     is_win = platform.system().lower().startswith("win")
     cmd = ["arp", "-a"] if is_win else ["ip", "-4", "neigh", "show"]
+    proc: asyncio.subprocess.Process | None = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -67,12 +88,20 @@ async def read_local_arp_table() -> list[dict[str, str]]:
         )
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=3.0)
         return parse_arp_output((stdout or b"").decode("utf-8", errors="replace"))
-    except (OSError, TimeoutError):
+    except TimeoutError:
+        if proc is not None:
+            proc.kill()
+            await proc.wait()
+        return []
+    except OSError:
         return []
 
 
 async def probe_http_banner(ip: str, *, timeout_s: float = 1.5) -> tuple[str | None, str | None, list[int]]:
-    """Strictly read-only GET / banner check on ports 80 and 443 (never sends credentials)."""
+    """Strictly read-only GET / banner check on RFC 1918 LAN IPs only (never sends credentials)."""
+    if not is_allowed_lan_probe_ip(ip):
+        return None, None, []
+
     title: str | None = None
     server: str | None = None
     open_ports: list[int] = []
@@ -116,7 +145,10 @@ def _extract_snmp_octet_string(packet: bytes) -> str | None:
 
 
 async def probe_snmp_sysdescr(ip: str, *, timeout_s: float = 1.0) -> str | None:
-    """Send a single read-only SNMPv2c 'public' sysDescr.0 UDP query to port 161."""
+    """Send a single read-only SNMPv2c 'public' sysDescr.0 UDP query to an RFC 1918 LAN IP."""
+    if not is_allowed_lan_probe_ip(ip):
+        return None
+
     loop = asyncio.get_running_loop()
 
     def _sync_query() -> str | None:
@@ -141,21 +173,21 @@ class LanDiscoveryPlugin(BasePlugin):
         plugin_id="lan_discovery",
         display_name="LAN Discovery (ARP / HTTP / SNMP)",
         version="0.1.0",
-        description="Discovers LAN hosts via OS neighbor tables and safe read-only HTTP/SNMP probes.",
+        description="Discovers RFC 1918 LAN hosts via OS neighbor tables and safe read-only HTTP/SNMP probes.",
         quality_tier=DriverQualityTier.BRONZE,
         management_scope=ManagementScope.INFRA_SENSOR,
         transport_class=TransportClass.SNMP_READONLY,
+        supports_burst_mode=False,
+        default_poll_interval_seconds=300,
+        min_poll_interval_seconds=30,
+        default_timeout_seconds=15.0,
+        max_concurrency=1,
     )
 
     def __init__(self, *, max_banner_probes: int = 8) -> None:
         self.max_banner_probes = max_banner_probes
 
-    async def collect_facts(
-        self,
-        *,
-        known_ips_to_probe: list[tuple[str, str]] | None = None,
-        probe_banners: bool = True,
-    ) -> list[DiscoveryFact]:
+    async def collect_facts(self, context: DiscoveryContext) -> list[DiscoveryFact]:
         facts_by_mac: dict[str, DiscoveryFact] = {}
 
         for entry in await read_local_arp_table():
@@ -167,14 +199,14 @@ class LanDiscoveryPlugin(BasePlugin):
                 arp_state=entry["state"],
             )
 
-        if probe_banners:
+        if context.active_probing_allowed:
             targets: dict[str, str] = {}
-            for mac, ip in known_ips_to_probe or []:
+            for mac, ip in context.known_unmodeled_ips:
                 norm = normalize_mac(mac)
-                if norm and ip:
+                if norm and ip and is_allowed_lan_probe_ip(ip):
                     targets[norm] = ip
             for mac, fact in facts_by_mac.items():
-                if fact.ip_address and mac not in targets:
+                if fact.ip_address and mac not in targets and is_allowed_lan_probe_ip(fact.ip_address):
                     targets[mac] = fact.ip_address
 
             probe_list = list(targets.items())[: self.max_banner_probes]

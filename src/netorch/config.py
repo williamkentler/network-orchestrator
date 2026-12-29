@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .models import SiteBundle, SiteMetadata, TopologySpec
@@ -35,6 +36,9 @@ class AppSettings(BaseSettings):
     mcp_bind_host: str = "127.0.0.1"
     mcp_port: int = 8090
     mcp_bearer_token: str | None = None
+    api_trust_lan: bool = False
+    cors_origins: list[str] = Field(default_factory=list)
+    ui_dist_dir: Path | None = None
 
 
 def _interpolate_env(value: Any) -> Any:

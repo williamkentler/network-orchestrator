@@ -1,4 +1,4 @@
-"""Operational observations, 3-tier flight-recorder events, and bottleneck findings."""
+"""Operational observations, typed domain sub-models, flight-recorder events, and repairs."""
 
 from __future__ import annotations
 
@@ -8,6 +8,48 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from .capabilities import AssuranceLevel
+
+
+class SystemObservation(BaseModel):
+    """Normalized live system health metrics reported by managed devices."""
+
+    cpu_pct: float | None = None
+    memory_pct: float | None = None
+    load_1m: float | None = None
+    temperature_c: float | None = None
+    firmware_version: str | None = None
+    model: str | None = None
+    observed_ip: str | None = None
+    uptime_display: str | None = None
+    nvram_used_bytes: int | None = None
+    nvram_total_bytes: int | None = None
+
+
+class UplinkObservation(BaseModel):
+    """Normalized live upstream connection state observed on a device."""
+
+    parent_role_id: str | None = None
+    parent_name: str | None = None
+    parent_mac: str | None = None
+    parent_port: str | None = None
+    link_speed_mbps: int | None = None
+    vlan_id: int | None = None
+
+
+class PluginIssue(BaseModel):
+    """Stateful, deduplicated repair/warning issue (Home Assistant Repairs pattern)."""
+
+    issue_id: str
+    role_id: str
+    plugin_id: str
+    severity: Literal["info", "warning", "critical"] = "warning"
+    category: str = "plugin_health"
+    title: str
+    summary: str
+    remediation: str | None = None
+    auto_clear_on_success: bool = True
+    first_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class DeviceObservation(BaseModel):
@@ -26,6 +68,9 @@ class DeviceObservation(BaseModel):
     ups_battery_pct: float | None = None
     ups_load_pct: float | None = None
     ups_input_voltage: float | None = None
+    system: SystemObservation | None = None
+    uplink: UplinkObservation | None = None
+    # Vendor-specific escape hatch for raw diagnostic inspection only
     metrics: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
 
@@ -113,4 +158,5 @@ class SinceLastVisitSummary(BaseModel):
     power_events_count: int
     blocked_goals_count: int
     degraded_goals_count: int
+    active_issues_count: int = 0
     recent_incidents: list[IncidentEvent] = Field(default_factory=list)

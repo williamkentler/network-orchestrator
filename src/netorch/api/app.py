@@ -1,22 +1,54 @@
-"""FastAPI HTTP API + lightweight zero-Node dashboard with interactive SVG Network Map."""
+"""FastAPI HTTP API + Tailscale/loopback access guard + typed OpenAPI contracts.
+
+Serves:
+- Typed ``/api/v1/*`` JSON endpoints (backing the upcoming React SPA via ``openapi-typescript``)
+- Tailscale + Bearer-token guarded read-only ``/mcp`` JSON-RPC 2.0 endpoint
+- Prebuilt SPA static bundle (when ``NETORCH_UI_DIST_DIR`` exists) or built-in fallback dashboard
+"""
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
 from ..config import AppSettings, load_site_bundle
 from ..engine import OrchestratorCoordinator
-from ..mcp_server import dispatch_mcp_jsonrpc, is_allowed_mcp_client
+from ..mcp_server import (
+    dispatch_mcp_jsonrpc,
+    is_allowed_mcp_client,
+    is_allowed_tailnet_or_loopback,
+)
+from ..models import (
+    BottleneckFinding,
+    FaultSnapshot,
+    IncidentEvent,
+    PluginIssue,
+    SinceLastVisitSummary,
+)
+from ..plugins import ObservedClient, PluginDescriptor
+from ..service import OrchestratorService
 from ..storage import FlightRecorder
+from .schemas import (
+    BurstModeRequest,
+    BurstStatusResponse,
+    DeviceDetailResponse,
+    DiscoveryResponse,
+    FixtureExportResponse,
+    HealthResponse,
+    TelemetrySeriesResponse,
+    TwinSnapshotResponse,
+)
 
 
 def _detect_git_sha() -> str:
@@ -149,7 +181,6 @@ _DASHBOARD_HTML = """<!doctype html>
       const svg = document.getElementById('netmap');
       const devices = twin.devices || [];
       const links = twin.links || [];
-      const powerLinks = twin.power_links || [];
       const obsMap = twin.observations || {};
 
       const devById = Object.fromEntries(devices.map(d => [d.identity.role_id, d]));
@@ -160,31 +191,11 @@ _DASHBOARD_HTML = """<!doctype html>
         (upByChild[l.downstream] ||= []).push(l.upstream);
       });
 
-      const upsProtected = new Set();
-      const pwrMap = Object.fromEntries(powerLinks.map(p => [p.device, p]));
-      devices.forEach(d => {
-        let cur = d.identity.role_id;
-        const seen = new Set();
-        while (cur && !seen.has(cur)) {
-          seen.add(cur);
-          const p = pwrMap[cur];
-          if (!p) break;
-          if (p.poe_from) { cur = p.poe_from; continue; }
-          if (p.powered_by && p.powered_by !== 'mains' && devById[p.powered_by]?.role === 'ups') {
-            upsProtected.add(d.identity.role_id);
-            break;
-          }
-          cur = p.powered_by;
-        }
-      });
-
-      // Partition main connected IT/WAN graph vs isolated domains (e.g. Milan AVB, Conventional AV)
       const linkedIds = new Set();
       links.forEach(l => { linkedIds.add(l.upstream); linkedIds.add(l.downstream); });
       const isolated = devices.filter(d => !linkedIds.has(d.identity.role_id));
       const connected = devices.filter(d => linkedIds.has(d.identity.role_id));
 
-      // Compute BFS topological depth from roots
       const roots = connected.filter(d => !(upByChild[d.identity.role_id]?.length));
       const depth = {};
       const q = roots.map(r => [r.identity.role_id, 0]);
@@ -224,17 +235,10 @@ _DASHBOARD_HTML = """<!doctype html>
 
       const statusColor = s => ({ up:'#22c55e', degraded:'#f59e0b', down:'#ef4444' }[s] || '#64748b');
 
-      // Compute downstream set for selected node
       const highlighted = new Set();
-      if (SELECTED_NODE) {
+      if (SELECTED_NODE && devById[SELECTED_NODE]) {
         highlighted.add(SELECTED_NODE);
-        const dq = [...(childrenByUp[SELECTED_NODE] || [])];
-        while (dq.length) {
-          const cur = dq.shift();
-          if (highlighted.has(cur)) continue;
-          highlighted.add(cur);
-          (childrenByUp[cur] || []).forEach(c => dq.push(c));
-        }
+        (devById[SELECTED_NODE].downstream_role_ids || []).forEach(c => highlighted.add(c));
       }
 
       let html = '';
@@ -243,7 +247,6 @@ _DASHBOARD_HTML = """<!doctype html>
         html += `<text x="${mainWidth + 22}" y="38" fill="#94a3b8" font-size="11" font-weight="600">ISOLATED / SEPARATE FABRICS</text>`;
       }
 
-      // Draw edges
       links.forEach(l => {
         const a = pos[l.upstream], b = pos[l.downstream];
         if (!a || !b) return;
@@ -257,7 +260,7 @@ _DASHBOARD_HTML = """<!doctype html>
         const width = fragile ? 2.6 : 1.8;
         const dimmed = SELECTED_NODE && !(highlighted.has(l.upstream) && highlighted.has(l.downstream)) ? 'dimmed' : '';
         const dObs = obsMap[l.downstream];
-        const speed = dObs?.metrics?.link_speed_mbps;
+        const speed = dObs?.uplink?.link_speed_mbps ?? dObs?.metrics?.link_speed_mbps;
         let lbl = '';
         if (fragile) lbl = `⚠ ${l.medium.toUpperCase()}` + (speed ? ` · ${speed}M` : '');
         else if (speed) lbl = `${speed}M`;
@@ -271,7 +274,6 @@ _DASHBOARD_HTML = """<!doctype html>
         }
       });
 
-      // Draw nodes
       devices.forEach(d => {
         const id = d.identity.role_id;
         const p = pos[id];
@@ -281,7 +283,7 @@ _DASHBOARD_HTML = """<!doctype html>
         const isSel = SELECTED_NODE === id;
         const dimmed = SELECTED_NODE && !highlighted.has(id) ? 'dimmed' : '';
         const isCrit = ['gateway','core_switch','controller','wan_modem'].includes(d.role) || (d.critical_tags?.length > 0);
-        const noUps = isCrit && d.location !== 'external' && !upsProtected.has(id);
+        const noUps = isCrit && d.location !== 'external' && !d.ups_protected;
 
         const sub = [];
         if (obs.latency_ms != null) sub.push(`${obs.latency_ms}ms`);
@@ -303,12 +305,12 @@ _DASHBOARD_HTML = """<!doctype html>
       if (SELECTED_NODE && devById[SELECTED_NODE]) {
         const d = devById[SELECTED_NODE];
         const obs = obsMap[SELECTED_NODE] || {};
-        const downCount = highlighted.size - 1;
+        const downList = d.downstream_role_ids || [];
         document.getElementById('inspector').innerHTML = `
           <strong>${esc(d.identity.display_name)}</strong> (<code>${esc(SELECTED_NODE)}</code>)
           &nbsp;<span class="badge ${esc(obs.status || 'unknown')}">${esc(obs.status || 'unknown')}</span>
           &nbsp;<span class="muted">Role: ${esc(d.role)} · Domain: ${esc(d.domain)} · Location: ${esc(d.location)} · IP: ${esc(d.management_ip || '—')} · MAC: ${esc(d.identity.hardware?.mac_address || '—')}</span>
-          <div style="margin-top:.3rem"><strong>Blast Radius:</strong> ${downCount} downstream device(s) depend on this node${downCount ? ': ' + [...highlighted].filter(x => x !== SELECTED_NODE).join(', ') : '.'}</div>
+          <div style="margin-top:.3rem"><strong>Blast Radius:</strong> ${downList.length} downstream device(s) depend on this node${downList.length ? ': ' + downList.map(esc).join(', ') : '.'}</div>
           ${d.notes ? `<div class="muted" style="margin-top:.2rem">${esc(d.notes)}</div>` : ''}
         `;
       }
@@ -364,8 +366,12 @@ _DASHBOARD_HTML = """<!doctype html>
         const obs = twin.observations[d.identity.role_id] || {status:'unknown', assurance:'inferred', metrics:{}};
         const m = obs.metrics || {};
         const details = [];
-        if (m.link_speed_mbps != null) details.push(`${m.link_speed_mbps} Mbps` + (m.uplink_device_port ? ` (via P${m.uplink_device_port})` : ''));
-        if (m.cpu_util != null) details.push(`CPU ${m.cpu_util}% / Mem ${m.mem_util}%`);
+        const speed = obs.uplink?.link_speed_mbps ?? m.link_speed_mbps;
+        const upPort = obs.uplink?.parent_port ?? m.uplink_device_port;
+        if (speed != null) details.push(`${speed} Mbps` + (upPort ? ` (via P${upPort})` : ''));
+        const cpu = obs.system?.cpu_pct ?? m.cpu_util;
+        const mem = obs.system?.memory_pct ?? m.mem_util;
+        if (cpu != null) details.push(`CPU ${cpu}% / Mem ${mem ?? '?'}%`);
         if (obs.client_count != null) details.push(`${obs.client_count} clients`);
         if (m.switch_name && m.switch_port) details.push(`${m.switch_name} P${m.switch_port}`);
         if (obs.latency_ms != null) details.push(`${obs.latency_ms} ms`);
@@ -407,12 +413,14 @@ def create_app(
     recorder = FlightRecorder(cfg.data_dir)
     coordinator = OrchestratorCoordinator(bundle, recorder, cfg)
     git_sha = _detect_git_sha()
+    service = OrchestratorService(coordinator, git_sha=git_sha)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if start_background_loops:
             await coordinator.start()
         else:
+            await coordinator.plugins.startup_all()
             await coordinator.probe_all_capabilities()
         try:
             yield
@@ -420,6 +428,7 @@ def create_app(
             if start_background_loops:
                 await coordinator.stop()
             else:
+                await coordinator.plugins.shutdown_all()
                 recorder.close()
 
     app = FastAPI(
@@ -428,22 +437,39 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.coordinator = coordinator
+    app.state.service = service
     app.state.settings = cfg
 
-    @app.get("/", response_class=HTMLResponse)
-    async def dashboard() -> str:
-        return _DASHBOARD_HTML
+    if cfg.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cfg.cors_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
 
-    @app.get("/healthz")
-    async def healthz() -> dict[str, Any]:
-        return {
-            "status": "ok",
-            "version": __version__,
-            "git_sha": git_sha,
-            "site_id": bundle.site.site_id,
-            "read_only": cfg.read_only,
-            "burst_mode": coordinator.burst_mode_active,
-        }
+    @app.middleware("http")
+    async def tailnet_access_guard(request: Request, call_next: Any) -> Any:
+        """Protect API and UI routes to loopback + Tailscale unless NETORCH_API_TRUST_LAN=true."""
+        path = request.url.path
+        if path != "/healthz" and not cfg.api_trust_lan:
+            client_host = request.client.host if request.client else None
+            if not is_allowed_tailnet_or_loopback(client_host):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": (
+                            "Access restricted to loopback and Tailscale (100.64.0.0/10) clients. "
+                            "Set NETORCH_API_TRUST_LAN=true to allow trusted LAN access."
+                        )
+                    },
+                )
+        return await call_next(request)
+
+    @app.get("/healthz", response_model=HealthResponse)
+    async def healthz() -> HealthResponse:
+        return service.health()
 
     @app.post("/mcp")
     async def mcp_endpoint(request: Request) -> dict[str, Any]:
@@ -462,91 +488,138 @@ def create_app(
             supplied = auth[len(prefix) :] if auth.startswith(prefix) else ""
             if not secrets.compare_digest(supplied, expected_token):
                 raise HTTPException(status_code=401, detail="Invalid or missing MCP bearer token.")
-        elif client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        elif client_host not in ("127.0.0.1", "::1", "localhost"):
             raise HTTPException(
                 status_code=503,
                 detail="NETORCH_MCP_BEARER_TOKEN must be configured for remote Tailscale MCP access.",
             )
 
-        body = await request.json()
-        return await dispatch_mcp_jsonrpc(body, coordinator)
+        try:
+            body = await request.json()
+        except (ValueError, json.JSONDecodeError):
+            return {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": "Parse error: invalid JSON body"},
+            }
+        return await dispatch_mcp_jsonrpc(body, service)
 
-    @app.get("/api/v1/summary")
-    async def summary(hours: int = Query(default=168, ge=1, le=2160)) -> dict[str, Any]:
-        return coordinator.since_last_visit(hours=hours).model_dump(mode="json")
+    @app.get("/api/v1/summary", response_model=SinceLastVisitSummary)
+    async def summary(
+        hours: int = Query(default=168, ge=1, le=2160),
+    ) -> SinceLastVisitSummary:
+        return service.summary(hours=hours)
 
-    @app.get("/api/v1/twin")
-    async def twin() -> dict[str, Any]:
-        return {
-            "site": bundle.site.model_dump(mode="json"),
-            "devices": [d.model_dump(mode="json") for d in bundle.topology.devices],
-            "links": [l.model_dump(mode="json") for l in bundle.topology.links],
-            "power_links": [p.model_dump(mode="json") for p in bundle.topology.power_links],
-            "observations": {
-                k: v.model_dump(mode="json") for k, v in recorder.observations.items()
-            },
-            "capabilities": {
-                k: v.model_dump(mode="json") for k, v in recorder.capabilities.items()
-            },
-        }
+    @app.get("/api/v1/twin", response_model=TwinSnapshotResponse)
+    async def twin() -> TwinSnapshotResponse:
+        return service.twin_snapshot()
 
-    @app.get("/api/v1/bottlenecks")
-    async def bottlenecks() -> list[dict[str, Any]]:
-        return [f.model_dump(mode="json") for f in coordinator.bottlenecks()]
+    @app.get("/api/v1/devices/{role_id}", response_model=DeviceDetailResponse)
+    async def device_detail(
+        role_id: str,
+        hours: int = Query(default=168, ge=1, le=2160),
+    ) -> DeviceDetailResponse:
+        detail = service.device_detail(role_id, incident_hours=hours)
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Unknown device role_id: {role_id}")
+        return detail
 
-    @app.get("/api/v1/clients")
-    async def clients() -> list[dict[str, Any]]:
-        return [c.model_dump(mode="json") for c in coordinator.active_clients()]
+    @app.get("/api/v1/telemetry", response_model=TelemetrySeriesResponse)
+    async def telemetry(
+        role_id: str = Query(..., min_length=1),
+        metric: str = Query(..., min_length=1),
+        hours: int = Query(default=24, ge=1, le=2160),
+        resolution: Literal["auto", "raw", "5m"] = Query(default="auto"),
+    ) -> TelemetrySeriesResponse:
+        return service.telemetry_series(role_id, metric, hours=hours, resolution=resolution)
 
-    @app.get("/api/v1/plugins")
-    async def plugins() -> list[dict[str, Any]]:
-        return coordinator.plugins.list_manifests()
+    @app.get("/api/v1/bottlenecks", response_model=list[BottleneckFinding])
+    async def bottlenecks() -> list[BottleneckFinding]:
+        return service.bottlenecks()
 
-    @app.get("/api/v1/discovery")
-    async def discovery() -> dict[str, Any]:
-        items = coordinator.discovery_engine.last_results
-        return {
-            "total": len(items),
-            "unmodeled_count": sum(1 for d in items if not d.is_modeled),
-            "devices": [d.model_dump(mode="json") for d in items],
-        }
+    @app.get("/api/v1/clients", response_model=list[ObservedClient])
+    async def clients() -> list[ObservedClient]:
+        return service.clients()
 
-    @app.post("/api/v1/discovery/scan")
-    async def discovery_scan() -> dict[str, Any]:
-        items = await coordinator.run_discovery(probe_banners=True)
-        return {
-            "total": len(items),
-            "unmodeled_count": sum(1 for d in items if not d.is_modeled),
-            "devices": [d.model_dump(mode="json") for d in items],
-        }
+    @app.get("/api/v1/plugins", response_model=list[PluginDescriptor])
+    async def plugins() -> list[PluginDescriptor]:
+        return service.plugins()
 
-    @app.get("/api/v1/incidents")
+    @app.get("/api/v1/issues", response_model=list[PluginIssue])
+    async def issues() -> list[PluginIssue]:
+        return service.active_issues()
+
+    @app.get("/api/v1/discovery", response_model=DiscoveryResponse)
+    async def discovery() -> DiscoveryResponse:
+        return service.discovery()
+
+    @app.post("/api/v1/discovery/scan", response_model=DiscoveryResponse)
+    async def discovery_scan() -> DiscoveryResponse:
+        return await service.run_discovery(probe_banners=True)
+
+    @app.get("/api/v1/incidents", response_model=list[IncidentEvent])
     async def incidents(
         hours: int = Query(default=168, ge=1, le=2160),
         limit: int = Query(default=100, ge=1, le=500),
-    ) -> list[dict[str, Any]]:
-        return [i.model_dump(mode="json") for i in recorder.list_incidents(since_hours=hours, limit=limit)]
+        role_id: str | None = Query(default=None),
+        category: str | None = Query(default=None),
+    ) -> list[IncidentEvent]:
+        return service.incidents(hours=hours, limit=limit, role_id=role_id, category=category)
 
-    @app.get("/api/v1/incidents/{incident_id}/snapshot")
-    async def incident_snapshot(incident_id: str) -> dict[str, Any]:
-        snap = recorder.get_fault_snapshot(incident_id)
+    @app.get("/api/v1/incidents/{incident_id}/snapshot", response_model=FaultSnapshot)
+    async def incident_snapshot(incident_id: str) -> FaultSnapshot:
+        snap = service.incident_snapshot(incident_id)
         if snap is None:
             raise HTTPException(status_code=404, detail="Fault snapshot not found")
-        return snap.model_dump(mode="json")
+        return snap
 
-    @app.get("/api/v1/diagnostics/export-fixture/{incident_id}")
-    async def export_fixture(incident_id: str) -> dict[str, Any]:
-        fixture = recorder.export_redacted_fixture(incident_id)
+    @app.get("/api/v1/diagnostics/export-fixture/{incident_id}", response_model=FixtureExportResponse)
+    async def export_fixture(incident_id: str) -> FixtureExportResponse:
+        fixture = service.export_fixture(incident_id)
         if fixture is None:
             raise HTTPException(status_code=404, detail="Fault snapshot not found for incident")
         return fixture
 
-    @app.post("/api/v1/diagnostics/burst")
-    async def toggle_burst(duration_seconds: int | None = None) -> dict[str, Any]:
-        if coordinator.burst_mode_active:
-            coordinator.disable_burst_mode()
-            return {"burst_mode": False}
-        until = coordinator.enable_burst_mode(duration_seconds=duration_seconds)
-        return {"burst_mode": True, "active_until": until.isoformat()}
+    @app.put("/api/v1/diagnostics/burst", response_model=BurstStatusResponse)
+    async def set_burst(body: BurstModeRequest) -> BurstStatusResponse:
+        return service.set_burst_mode(
+            enabled=body.enabled, duration_seconds=body.duration_seconds
+        )
+
+    @app.post("/api/v1/diagnostics/burst", response_model=BurstStatusResponse)
+    async def toggle_burst(
+        duration_seconds: int | None = Query(default=None, ge=10, le=3600),
+    ) -> BurstStatusResponse:
+        return service.toggle_burst_mode(duration_seconds=duration_seconds)
+
+    # Serve prebuilt React SPA when NETORCH_UI_DIST_DIR is present, else fallback dashboard
+    ui_dir = cfg.ui_dist_dir
+    index_file = (ui_dir / "index.html") if ui_dir else None
+    if ui_dir and index_file and index_file.is_file():
+        assets_dir = ui_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="ui-assets")
+
+        @app.get("/", include_in_schema=False)
+        async def spa_root() -> FileResponse:
+            return FileResponse(index_file)
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def spa_fallback(full_path: str) -> FileResponse:
+            if full_path.startswith(("api/", "mcp", "healthz", "docs", "redoc", "openapi.json")):
+                raise HTTPException(status_code=404, detail="Not found")
+            candidate = (ui_dir / full_path).resolve()
+            try:
+                candidate.relative_to(ui_dir.resolve())
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail="Not found") from exc
+            if candidate.is_file():
+                return FileResponse(candidate)
+            return FileResponse(index_file)
+    else:
+
+        @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+        async def dashboard() -> str:
+            return _DASHBOARD_HTML
 
     return app

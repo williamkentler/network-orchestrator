@@ -2,6 +2,7 @@
 
 from .capabilities import (
     AssuranceLevel,
+    CapabilityKey,
     CapabilityProfile,
     CapabilitySupport,
     DriverQualityTier,
@@ -14,8 +15,11 @@ from .telemetry import (
     DeviceObservation,
     FaultSnapshot,
     IncidentEvent,
+    PluginIssue,
     SinceLastVisitSummary,
+    SystemObservation,
     TelemetrySample,
+    UplinkObservation,
     WhatIfUpgrade,
 )
 from .topology import (
@@ -35,6 +39,7 @@ from .topology import (
 __all__ = [
     "AssuranceLevel",
     "BottleneckFinding",
+    "CapabilityKey",
     "CapabilityProfile",
     "CapabilitySupport",
     "CriticalGoalSpec",
@@ -50,13 +55,16 @@ __all__ = [
     "LinkMedium",
     "LinkSpec",
     "ManagementScope",
+    "PluginIssue",
     "PowerLinkSpec",
     "ProtectedWindowSpec",
     "SinceLastVisitSummary",
     "SiteBundle",
     "SiteMetadata",
+    "SystemObservation",
     "TelemetrySample",
     "TopologySpec",
     "TransportClass",
+    "UplinkObservation",
     "WhatIfUpgrade",
 ]
