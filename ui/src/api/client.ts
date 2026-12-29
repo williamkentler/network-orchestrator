@@ -23,6 +23,7 @@ export type Layer3TopologyResponse = components['schemas']['Layer3TopologyRespon
 export type Layer3NetworkView = components['schemas']['Layer3NetworkView'];
 export type Layer3MemberNode = components['schemas']['Layer3MemberNode'];
 export type Layer3ClientSummary = components['schemas']['Layer3ClientSummary'];
+export type Layer3SsidView = components['schemas']['Layer3SsidView'];
 export type Layer3RouteEdge = components['schemas']['Layer3RouteEdge'];
 
 export class ApiError extends Error {

@@ -150,6 +150,7 @@ class OrchestratorService:
             c.bundle,
             c.recorder.observations,
             c.active_clients(),
+            c.active_ssids(),
             revision=c.revision,
         )
 

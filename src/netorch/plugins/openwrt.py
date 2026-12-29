@@ -43,6 +43,7 @@ from .contracts import (
     ConnectionTestResult,
     ObservationBatch,
     ObservedClient,
+    ObservedSsid,
     PluginManifest,
     ResourceDiff,
 )
@@ -506,10 +507,21 @@ class OpenWrtPlugin(BasePlugin):
                         )
 
             ubus_objs = await self._ubus_list(cfg)
+            ssids_by_name: dict[str, set[str]] = {}
             for obj in sorted(o for o in ubus_objs if o.startswith("hostapd.")):
                 iface = obj.split(".", 1)[1]
                 ok_st, _, st = await self._ubus_call(cfg, obj, "get_status")
                 ssid = st.get("ssid") if ok_st else None
+                if ssid:
+                    freq = st.get("freq")
+                    band = (
+                        "6GHz"
+                        if isinstance(freq, int) and freq >= 5925
+                        else "5GHz"
+                        if isinstance(freq, int) and freq >= 5000
+                        else "2.4GHz"
+                    )
+                    ssids_by_name.setdefault(str(ssid), set()).add(band)
                 ok_cl, _, cl = await self._ubus_call(cfg, obj, "get_clients")
                 if not ok_cl or not isinstance(cl.get("clients"), dict):
                     continue
@@ -577,7 +589,17 @@ class OpenWrtPlugin(BasePlugin):
                     if v is not None
                 },
             )
-            return ObservationBatch(observations=[obs], clients=clients)
+            ssids = [
+                ObservedSsid(
+                    ssid=s_name,
+                    provider_plugin=self.manifest.plugin_id,
+                    source_role_id=rid,
+                    broadcast_role_ids=[rid],
+                    bands=sorted(bands),
+                )
+                for s_name, bands in sorted(ssids_by_name.items())
+            ]
+            return ObservationBatch(observations=[obs], clients=clients, ssids=ssids)
 
         except httpx.HTTPError as exc:
             return ObservationBatch(

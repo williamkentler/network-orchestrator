@@ -20,7 +20,7 @@ from netorch.models import (
     SiteMetadata,
     TopologySpec,
 )
-from netorch.plugins import ObservedClient
+from netorch.plugins import ObservedClient, ObservedSsid
 
 
 def test_layer3_topology_merges_declared_and_inferred_subnets_and_multihomed_nodes() -> None:
@@ -109,9 +109,59 @@ def test_layer3_topology_merges_declared_and_inferred_subnets_and_multihomed_nod
         ),
     ]
 
-    l3 = build_layer3_topology(bundle, obs, clients, revision=4)
+    ssids = [
+        ObservedSsid(
+            ssid="Campus_Staff",
+            provider_plugin="omada",
+            source_role_id="gw-main",
+            broadcast_role_ids=["gw-main"],
+            bands=["2.4GHz", "5GHz"],
+            guest_isolated=False,
+            local_access="full_lan",
+            internet_access="allowed",
+            security="WPA-Personal",
+        ),
+        ObservedSsid(
+            ssid="Campus_Guest",
+            provider_plugin="omada",
+            source_role_id="gw-main",
+            broadcast_role_ids=["gw-main"],
+            bands=["2.4GHz", "5GHz"],
+            guest_isolated=True,
+            local_access="guest_isolated",
+            internet_access="allowed",
+            security="WPA-Personal",
+        ),
+        ObservedSsid(
+            ssid="Studio_AV",
+            provider_plugin="ddwrt",
+            source_role_id="av-router",
+            broadcast_role_ids=["av-router"],
+            bands=["2.4GHz", "5GHz"],
+            guest_isolated=False,
+            local_access="air_gapped_local_only",
+            internet_access="blocked",
+            security="WPA2",
+        ),
+    ]
+
+    l3 = build_layer3_topology(bundle, obs, clients, ssids, revision=4)
     by_id = {n.network_id: n for n in l3.networks}
     assert {"vlan1-it", "vlan2-av", "inferred-milan-avb"} <= set(by_id.keys())
+
+    # Wireless SSIDs map cleanly onto their parent L3 subnet with isolation posture intact
+    it_ssids = {s.ssid: s for s in by_id["vlan1-it"].ssids}
+    assert "Campus_Staff" in it_ssids
+    assert it_ssids["Campus_Staff"].local_access == "full_lan"
+    assert "Campus_Guest" in it_ssids
+    assert it_ssids["Campus_Guest"].guest_isolated is True
+    assert it_ssids["Campus_Guest"].local_access == "guest_isolated"
+    assert it_ssids["Campus_Guest"].internet_access == "allowed"
+
+    av_ssids = {s.ssid: s for s in by_id["vlan2-av"].ssids}
+    assert "Studio_AV" in av_ssids
+    assert av_ssids["Studio_AV"].local_access == "air_gapped_local_only"
+    assert av_ssids["Studio_AV"].internet_access == "blocked"
 
     # Both av-router (WAN .26 + LAN .1) and studio-pc (IT .81 + AV .109) are detected as multi-homed!
     assert "av-router" in l3.multi_homed_roles

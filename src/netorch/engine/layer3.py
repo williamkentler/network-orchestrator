@@ -19,6 +19,7 @@ from ..api.schemas import (
     Layer3MemberNode,
     Layer3NetworkView,
     Layer3RouteEdge,
+    Layer3SsidView,
     Layer3TopologyResponse,
 )
 from ..models import (
@@ -28,7 +29,7 @@ from ..models import (
     NetworkSegmentSpec,
     SiteBundle,
 )
-from ..plugins import ObservedClient
+from ..plugins import ObservedClient, ObservedSsid
 
 
 def _parse_ipv4(ip_str: str | None) -> ipaddress.IPv4Address | None:
@@ -53,6 +54,7 @@ def build_layer3_topology(
     bundle: SiteBundle,
     observations: dict[str, DeviceObservation],
     clients: list[ObservedClient],
+    ssids: list[ObservedSsid] | None = None,
     *,
     revision: int = 0,
 ) -> Layer3TopologyResponse:
@@ -399,10 +401,111 @@ def build_layer3_topology(
                     label=f"Dual-homed: {dev.identity.display_name}",
                 )
 
+    # 4b. Synthesize wireless SSIDs (live observed SSIDs + optional declarative SSIDs)
+    wifi_clients_by_ssid: dict[str, int] = {}
+    for c in clients:
+        if c.wireless and c.ssid:
+            wifi_clients_by_ssid[c.ssid] = wifi_clients_by_ssid.get(c.ssid, 0) + 1
+
+    def _resolve_ssid_network(
+        *,
+        explicit_network_id: str | None = None,
+        vlan_id: int | None = None,
+        broadcast_roles: list[str] | None = None,
+    ) -> str | None:
+        if explicit_network_id and explicit_network_id in segments:
+            return explicit_network_id
+        if vlan_id is not None and vlan_id in vlan_to_net:
+            return vlan_to_net[vlan_id]
+        # Prefer a network where a broadcasting AP/router is the gateway (e.g. DD-WRT LAN 192.168.2.1!)
+        for rid in broadcast_roles or []:
+            for nid, seg in segments.items():
+                if seg.gateway_role_id == rid:
+                    return nid
+        # Otherwise pick the first network containing a broadcasting AP
+        for rid in broadcast_roles or []:
+            nets = sorted(roles_networks.get(rid, set()))
+            if nets:
+                return nets[0]
+        # Fallback to VLAN 1 or first IT segment
+        if 1 in vlan_to_net:
+            return vlan_to_net[1]
+        for nid, seg in segments.items():
+            if seg.domain == "it":
+                return nid
+        return None
+
+    merged_ssids: dict[tuple[str, str], Layer3SsidView] = {}
+
+    # Live observed SSIDs from plugins (Omada, DD-WRT, OpenWrt, etc.)
+    for obs_s in ssids or []:
+        nid = _resolve_ssid_network(
+            vlan_id=obs_s.vlan_id,
+            broadcast_roles=obs_s.broadcast_role_ids or [obs_s.source_role_id],
+        )
+        eff_vlan = obs_s.vlan_id
+        if eff_vlan is None and nid and nid in segments:
+            eff_vlan = segments[nid].vlan_id
+        key = (obs_s.ssid, obs_s.provider_plugin)
+        merged_ssids[key] = Layer3SsidView(
+            ssid=obs_s.ssid,
+            network_id=nid,
+            vlan_id=eff_vlan,
+            provider_plugin=obs_s.provider_plugin,
+            broadcast_role_ids=sorted(set(obs_s.broadcast_role_ids)),
+            bands=list(obs_s.bands),
+            guest_isolated=obs_s.guest_isolated,
+            local_access=obs_s.local_access,
+            internet_access=obs_s.internet_access,
+            security=obs_s.security,
+            hidden=obs_s.hidden,
+            client_count=wifi_clients_by_ssid.get(obs_s.ssid, 0),
+            inferred=False,
+        )
+
+    # Declarative SSIDs (e.g. consumer ISP router built-in Wi-Fi that can't be polled)
+    observed_ssid_names = {v.ssid for v in merged_ssids.values()}
+    for spec_s in bundle.topology.ssids:
+        if spec_s.ssid in observed_ssid_names:
+            continue
+        nid = _resolve_ssid_network(
+            explicit_network_id=spec_s.network_id,
+            vlan_id=spec_s.vlan_id,
+            broadcast_roles=spec_s.broadcast_role_ids,
+        )
+        eff_vlan = spec_s.vlan_id
+        if eff_vlan is None and nid and nid in segments:
+            eff_vlan = segments[nid].vlan_id
+        merged_ssids[(spec_s.ssid, "declared")] = Layer3SsidView(
+            ssid=spec_s.ssid,
+            network_id=nid,
+            vlan_id=eff_vlan,
+            provider_plugin="declared",
+            broadcast_role_ids=list(spec_s.broadcast_role_ids),
+            bands=list(spec_s.bands),
+            guest_isolated=spec_s.guest_isolated,
+            local_access=spec_s.local_access,
+            internet_access=spec_s.internet_access,
+            security=spec_s.security,
+            client_count=wifi_clients_by_ssid.get(spec_s.ssid, 0),
+            inferred=False,
+            notes=spec_s.notes,
+        )
+
+    all_ssids = sorted(merged_ssids.values(), key=lambda s: (s.network_id or "zzz", s.ssid.lower()))
+    ssids_by_net: dict[str, list[Layer3SsidView]] = {}
+    for s in all_ssids:
+        if s.network_id:
+            ssids_by_net.setdefault(s.network_id, []).append(s)
+
+    for seg in final_networks:
+        seg.ssids = ssids_by_net.get(seg.network_id, [])
+
     return Layer3TopologyResponse(
         generated_at=datetime.now(UTC),
         revision=revision,
         networks=final_networks,
+        ssids=all_ssids,
         routes=routes,
         multi_homed_roles=multi_homed,
     )

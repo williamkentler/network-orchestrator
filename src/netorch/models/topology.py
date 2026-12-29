@@ -110,6 +110,21 @@ class NetworkSegmentSpec(BaseModel):
     notes: str | None = None
 
 
+class WirelessSsidSpec(BaseModel):
+    """Optional declarative wireless SSID for passive/consumer APs whose config cannot be polled."""
+
+    ssid: str
+    network_id: str | None = None
+    vlan_id: int | None = Field(default=None, ge=1, le=4094)
+    broadcast_role_ids: list[str] = Field(default_factory=list)
+    bands: list[str] = Field(default_factory=list)
+    guest_isolated: bool = False
+    local_access: Literal["full_lan", "guest_isolated", "air_gapped_local_only"] = "full_lan"
+    internet_access: Literal["allowed", "blocked", "unknown"] = "allowed"
+    security: str | None = None
+    notes: str | None = None
+
+
 class ProtectedWindowSpec(BaseModel):
     """Recurring live-event/service window protecting critical devices from disruptive changes."""
 
@@ -157,6 +172,7 @@ class TopologySpec(BaseModel):
     links: list[LinkSpec] = Field(default_factory=list)
     power_links: list[PowerLinkSpec] = Field(default_factory=list)
     networks: list[NetworkSegmentSpec] = Field(default_factory=list)
+    ssids: list[WirelessSsidSpec] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def ensure_unique_role_ids(self) -> TopologySpec:

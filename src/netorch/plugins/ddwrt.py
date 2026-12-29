@@ -39,6 +39,7 @@ from .contracts import (
     ConnectionTestResult,
     ObservationBatch,
     ObservedClient,
+    ObservedSsid,
     PluginManifest,
 )
 
@@ -51,8 +52,9 @@ _DDWRT_PROBE_CMD = (
     "echo '===LOADAVG==='; cat /proc/loadavg 2>/dev/null; "
     "echo '===MEMINFO==='; head -n 6 /proc/meminfo 2>/dev/null; "
     "echo '===NVRAM==='; "
-    "for k in router_name boardtype dist_type os_version lan_ipaddr wan_ipaddr "
-    "wl0_mode wl0_ssid wl1_mode wl1_ssid dhcp_enable wshaper_enable vlan1ports; do "
+    "for k in router_name boardtype dist_type os_version lan_ipaddr wan_ipaddr wan_gateway "
+    "wl0_mode wl0_ssid wl0_security_mode wl1_mode wl1_ssid wl1_security_mode "
+    "dhcp_enable wshaper_enable vlan1ports; do "
     "echo \"$k=$(nvram get $k 2>/dev/null)\"; done; "
     "echo '===LEASES==='; cat /tmp/dnsmasq.leases 2>/dev/null || true; "
     "echo '===ARP==='; cat /proc/net/arp 2>/dev/null || true; "
@@ -515,6 +517,7 @@ class DdwrtPlugin(BasePlugin):
                     "boardtype": nv.get("boardtype"),
                     "lan_ip": nv.get("lan_ipaddr"),
                     "wan_ip": nv.get("wan_ipaddr"),
+                    "wan_gateway": nv.get("wan_gateway"),
                     "wl0_ssid": nv.get("wl0_ssid"),
                     "wl1_ssid": nv.get("wl1_ssid"),
                     "cpu_util": parsed["cpu_pct"],
@@ -523,7 +526,32 @@ class DdwrtPlugin(BasePlugin):
                 if v is not None
             },
         )
-        return ObservationBatch(observations=[obs], clients=clients)
+
+        # Synthesize ObservedSsid entries from wl0/wl1 NVRAM state
+        ssids_by_name: dict[str, set[str]] = {}
+        for key, band in (("wl0_ssid", "2.4GHz"), ("wl1_ssid", "5GHz")):
+            mode_key = key.replace("_ssid", "_mode")
+            name = nv.get(key)
+            if name and nv.get(mode_key) != "disabled":
+                ssids_by_name.setdefault(name, set()).add(band)
+        wan_gw = nv.get("wan_gateway", "")
+        is_air_gapped = not wan_gw or wan_gw == "0.0.0.0"
+        sec = nv.get("wl0_security_mode") or nv.get("wl1_security_mode")
+        ssids = [
+            ObservedSsid(
+                ssid=s_name,
+                provider_plugin=self.manifest.plugin_id,
+                source_role_id=rid,
+                broadcast_role_ids=[rid],
+                bands=sorted(bands),
+                guest_isolated=False,
+                local_access="air_gapped_local_only" if is_air_gapped else "full_lan",
+                internet_access="blocked" if is_air_gapped else "allowed",
+                security=sec.upper() if sec else None,
+            )
+            for s_name, bands in sorted(ssids_by_name.items())
+        ]
+        return ObservationBatch(observations=[obs], clients=clients, ssids=ssids)
 
     async def test_connection(self, device: DeviceSpec) -> ConnectionTestResult:
         cfg = self._parse_config(device)

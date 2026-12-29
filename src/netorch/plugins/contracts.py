@@ -150,6 +150,24 @@ class ObservedClient(BaseModel):
     observed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class ObservedSsid(BaseModel):
+    """Vendor-neutral wireless SSID and access/isolation policy emitted inside ObservationBatch."""
+
+    ssid: str
+    provider_plugin: str
+    source_role_id: str
+    broadcast_role_ids: list[str] = Field(default_factory=list)
+    bands: list[str] = Field(default_factory=list)
+    vlan_id: int | None = None
+    guest_isolated: bool = False
+    local_access: Literal["full_lan", "guest_isolated", "air_gapped_local_only"] = "full_lan"
+    internet_access: Literal["allowed", "blocked", "unknown"] = "allowed"
+    security: str | None = None
+    hidden: bool = False
+    enabled: bool = True
+    observed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 class DiscoveryContext(BaseModel):
     """Extensible input context passed to all DiscoverySource plugins."""
 
@@ -182,6 +200,7 @@ class ObservationBatch(BaseModel):
     observations: list[DeviceObservation] = Field(default_factory=list)
     capabilities: list[CapabilityProfile] = Field(default_factory=list)
     clients: list[ObservedClient] = Field(default_factory=list)
+    ssids: list[ObservedSsid] = Field(default_factory=list)
     issues: list[PluginIssue] = Field(default_factory=list)
     raw_error_payload: dict[str, Any] | list[Any] | str | None = None
     error_endpoint: str | None = None

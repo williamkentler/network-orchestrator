@@ -844,6 +844,8 @@ export interface components {
             network_id: string;
             /** Notes */
             notes?: string | null;
+            /** Ssids */
+            ssids?: components["schemas"]["Layer3SsidView"][];
             /** Vlan Id */
             vlan_id?: number | null;
         };
@@ -873,8 +875,65 @@ export interface components {
             via_role_id?: string | null;
         };
         /**
+         * Layer3SsidView
+         * @description Logical wireless SSID projected onto its Layer 3 subnet & isolation boundary.
+         */
+        Layer3SsidView: {
+            /** Bands */
+            bands?: string[];
+            /** Broadcast Role Ids */
+            broadcast_role_ids?: string[];
+            /**
+             * Client Count
+             * @default 0
+             */
+            client_count: number;
+            /**
+             * Guest Isolated
+             * @default false
+             */
+            guest_isolated: boolean;
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
+            /**
+             * Inferred
+             * @default false
+             */
+            inferred: boolean;
+            /**
+             * Internet Access
+             * @default allowed
+             * @enum {string}
+             */
+            internet_access: "allowed" | "blocked" | "unknown";
+            /**
+             * Local Access
+             * @default full_lan
+             * @enum {string}
+             */
+            local_access: "full_lan" | "guest_isolated" | "air_gapped_local_only";
+            /** Network Id */
+            network_id?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Provider Plugin
+             * @default declared
+             */
+            provider_plugin: string;
+            /** Security */
+            security?: string | null;
+            /** Ssid */
+            ssid: string;
+            /** Vlan Id */
+            vlan_id?: number | null;
+        };
+        /**
          * Layer3TopologyResponse
-         * @description Complete Layer 3 / VLAN topology projection for the L3 Diagram.
+         * @description Complete Layer 3 / VLAN & Wireless SSID topology projection for the L3 Diagram.
          */
         Layer3TopologyResponse: {
             /**
@@ -893,6 +952,8 @@ export interface components {
             revision: number;
             /** Routes */
             routes?: components["schemas"]["Layer3RouteEdge"][];
+            /** Ssids */
+            ssids?: components["schemas"]["Layer3SsidView"][];
         };
         /**
          * LinkMedium

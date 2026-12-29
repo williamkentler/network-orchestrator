@@ -36,6 +36,7 @@ from ..plugins import (
     DiscoverySource,
     ObservationBatch,
     ObservedClient,
+    ObservedSsid,
     PluginManager,
     StateObserver,
 )
@@ -74,8 +75,9 @@ class OrchestratorCoordinator:
         self.last_discovery_at: datetime | None = None
         self.discovery_in_progress: bool = False
 
-        # Coordinator-owned multi-source client cache: source_role_id -> (observed_at, clients)
+        # Coordinator-owned multi-source client & SSID caches: source_role_id -> (observed_at, items)
         self._client_batches: dict[str, tuple[datetime, list[ObservedClient]]] = {}
+        self._ssid_batches: dict[str, tuple[datetime, list[ObservedSsid]]] = {}
         self._last_polled_by_role: dict[str, datetime] = {}
         self._incident_cooldowns: dict[tuple[str, str, str], datetime] = {}
         self._plugin_semaphores: dict[str, asyncio.Semaphore] = {}
@@ -294,6 +296,8 @@ class OrchestratorCoordinator:
 
             if batch.clients:
                 self._client_batches[dev.identity.role_id] = (datetime.now(UTC), batch.clients)
+            if batch.ssids:
+                self._ssid_batches[dev.identity.role_id] = (datetime.now(UTC), batch.ssids)
 
             keep_issue_ids: set[str] = set()
             for issue in batch.issues:
@@ -428,6 +432,20 @@ class OrchestratorCoordinator:
         for k in expired_keys:
             self._client_batches.pop(k, None)
         return merge_observed_clients(fresh)
+
+    def active_ssids(self) -> list[ObservedSsid]:
+        """Return non-stale wireless SSIDs observed across all active plugins."""
+        now = datetime.now(UTC)
+        fresh: list[ObservedSsid] = []
+        expired_keys: list[str] = []
+        for src_id, (ts, batch) in self._ssid_batches.items():
+            if (now - ts).total_seconds() > CLIENT_CACHE_TTL_SECONDS:
+                expired_keys.append(src_id)
+                continue
+            fresh.extend(batch)
+        for k in expired_keys:
+            self._ssid_batches.pop(k, None)
+        return fresh
 
     async def run_discovery(self, *, probe_banners: bool = True) -> list[DiscoveredDevice]:
         """Single-flight LAN/controller discovery across all DiscoverySource plugins."""

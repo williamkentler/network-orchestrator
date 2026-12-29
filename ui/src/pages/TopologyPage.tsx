@@ -151,7 +151,7 @@ export function TopologyPage() {
           <p className="mt-0.5 text-sm text-slate-400">
             {mapMode === 'physical'
               ? 'Physical (L1/L2) uplinks, link speeds, UPS coverage, and downstream blast radius.'
-              : 'Logical Layer 3 subnets, VLAN boundaries, gateways, internet posture, and multi-homed nodes.'}
+              : 'Logical Layer 3 subnets, VLAN boundaries, wireless SSIDs (incl. Guest Isolation), and multi-homed nodes.'}
           </p>
         </div>
 
@@ -178,7 +178,7 @@ export function TopologyPage() {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Layers className="h-3.5 w-3.5" /> Layer 3 (Subnets &amp; VLANs)
+              <Layers className="h-3.5 w-3.5" /> Layer 3 &amp; Wireless (VLANs / SSIDs)
             </button>
           </div>
 

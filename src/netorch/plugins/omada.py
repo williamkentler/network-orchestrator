@@ -37,6 +37,7 @@ from .contracts import (
     ConnectionTestResult,
     ObservationBatch,
     ObservedClient,
+    ObservedSsid,
     PluginError,
     PluginManifest,
 )
@@ -45,6 +46,27 @@ OMADA_TOKEN_EXPIRED_CODE = -44112
 OMADA_RATE_LIMIT_CODE = -7132
 
 _OMADA_LINK_SPEED_MBPS = {1: 10, 2: 100, 3: 1000, 4: 2500, 5: 10000}
+_OMADA_SECURITY_MAP = {
+    0: "Open",
+    1: "WEP",
+    2: "WPA-Enterprise",
+    3: "WPA-Personal",
+    4: "PPSK",
+    5: "PPSK-RADIUS",
+}
+
+
+def _decode_omada_bands(band_mask: Any) -> list[str]:
+    if not isinstance(band_mask, int):
+        return []
+    bands: list[str] = []
+    if band_mask & 1:
+        bands.append("2.4GHz")
+    if band_mask & 2:
+        bands.append("5GHz")
+    if band_mask & 4:
+        bands.append("6GHz")
+    return bands
 _UPTIME_DAYS_RE = re.compile(r"(\d+)\s*day", re.IGNORECASE)
 _UPTIME_HOURS_RE = re.compile(r"(\d+)\s*h", re.IGNORECASE)
 _UPTIME_MINS_RE = re.compile(r"(\d+)\s*m", re.IGNORECASE)
@@ -888,9 +910,85 @@ class OmadaOpenApiPlugin(BasePlugin):
                     )
                 )
 
+            # Fetch configured WLAN groups & SSIDs (including Guest Network isolation posture)
+            observed_ssids: list[ObservedSsid] = []
+            ap_role_ids = [
+                ch.identity.role_id for ch in children if ch.role == DeviceRole.ACCESS_POINT
+            ]
+            try:
+                wlans_resp = await self._request(
+                    client,
+                    method="GET",
+                    base_url=o["base_url"],
+                    omadac_id=o["omadac_id"],
+                    client_id=o["client_id"],
+                    client_secret=o["client_secret"],
+                    api_key=o["api_key"],
+                    path=f"/openapi/v1/{o['omadac_id']}/sites/{site_id}/wireless-network/wlans",
+                )
+                w_res = wlans_resp.get("result")
+                wlan_groups = (
+                    w_res
+                    if isinstance(w_res, list)
+                    else (w_res.get("data", []) if isinstance(w_res, dict) else [])
+                )
+                for wg in wlan_groups:
+                    wid = wg.get("wlanId") or wg.get("id")
+                    if not wid:
+                        continue
+                    raw_ssids = await self._paginated_get(
+                        client,
+                        base_url=o["base_url"],
+                        omadac_id=o["omadac_id"],
+                        client_id=o["client_id"],
+                        client_secret=o["client_secret"],
+                        api_key=o["api_key"],
+                        path=f"/openapi/v1/{o['omadac_id']}/sites/{site_id}/wireless-network/wlans/{wid}/ssids",
+                        page_size=50,
+                        max_pages=4,
+                    )
+                    for item in raw_ssids:
+                        s_name = str(item.get("name", "")).strip()
+                        if not s_name:
+                            continue
+                        guest = bool(item.get("guestNetEnable", False))
+                        vlan_id: int | None = None
+                        if item.get("vlanEnable"):
+                            raw_vid = item.get("vlanId")
+                            if raw_vid is None and isinstance(item.get("vlanSetting"), dict):
+                                raw_vid = item["vlanSetting"].get("customConfig", {}).get("vlanId")
+                            if isinstance(raw_vid, int):
+                                vlan_id = raw_vid
+                        sec_code = item.get("security")
+                        sec_label = (
+                            _OMADA_SECURITY_MAP.get(sec_code)
+                            if isinstance(sec_code, int)
+                            else None
+                        )
+                        observed_ssids.append(
+                            ObservedSsid(
+                                ssid=s_name,
+                                provider_plugin=self.manifest.plugin_id,
+                                source_role_id=device.identity.role_id,
+                                broadcast_role_ids=ap_role_ids,
+                                bands=_decode_omada_bands(item.get("band")),
+                                vlan_id=vlan_id,
+                                guest_isolated=guest,
+                                local_access="guest_isolated" if guest else "full_lan",
+                                internet_access="allowed",
+                                security=sec_label,
+                                hidden=not bool(item.get("broadcast", True)),
+                                enabled=bool(item.get("wlanEnable", True)),
+                            )
+                        )
+            except (OmadaApiError, httpx.HTTPError):
+                # Optional endpoint; older controllers/roles may not expose WLAN list
+                pass
+
             return ObservationBatch(
                 observations=observations,
                 clients=normalized_clients,
+                ssids=observed_ssids,
                 issues=issues,
             )
         except OmadaApiError as exc:

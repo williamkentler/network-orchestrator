@@ -35,6 +35,7 @@ from .topology import (
     SiteBundle,
     SiteMetadata,
     TopologySpec,
+    WirelessSsidSpec,
 )
 
 __all__ = [
@@ -69,5 +70,6 @@ __all__ = [
     "TransportClass",
     "UplinkObservation",
     "WhatIfUpgrade",
+    "WirelessSsidSpec",
     "normalize_mac",
 ]

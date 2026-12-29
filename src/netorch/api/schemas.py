@@ -181,6 +181,25 @@ class Layer3ClientSummary(BaseModel):
     modeled_role_id: str | None = None
 
 
+class Layer3SsidView(BaseModel):
+    """Logical wireless SSID projected onto its Layer 3 subnet & isolation boundary."""
+
+    ssid: str
+    network_id: str | None = None
+    vlan_id: int | None = None
+    provider_plugin: str = "declared"
+    broadcast_role_ids: list[str] = Field(default_factory=list)
+    bands: list[str] = Field(default_factory=list)
+    guest_isolated: bool = False
+    local_access: Literal["full_lan", "guest_isolated", "air_gapped_local_only"] = "full_lan"
+    internet_access: Literal["allowed", "blocked", "unknown"] = "allowed"
+    security: str | None = None
+    hidden: bool = False
+    client_count: int = 0
+    inferred: bool = False
+    notes: str | None = None
+
+
 class Layer3NetworkView(BaseModel):
     """Logical Layer 3 subnet / VLAN container rendered in the L3 Diagram."""
 
@@ -195,6 +214,7 @@ class Layer3NetworkView(BaseModel):
     dhcp_role_id: str | None = None
     inferred: bool = False
     members: list[Layer3MemberNode] = Field(default_factory=list)
+    ssids: list[Layer3SsidView] = Field(default_factory=list)
     clients: list[Layer3ClientSummary] = Field(default_factory=list)
     client_count: int = 0
     notes: str | None = None
@@ -212,11 +232,12 @@ class Layer3RouteEdge(BaseModel):
 
 
 class Layer3TopologyResponse(BaseModel):
-    """Complete Layer 3 / VLAN topology projection for the L3 Diagram."""
+    """Complete Layer 3 / VLAN & Wireless SSID topology projection for the L3 Diagram."""
 
     generated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     revision: int = 0
     networks: list[Layer3NetworkView] = Field(default_factory=list)
+    ssids: list[Layer3SsidView] = Field(default_factory=list)
     routes: list[Layer3RouteEdge] = Field(default_factory=list)
     multi_homed_roles: list[str] = Field(default_factory=list)
 
