@@ -4,26 +4,17 @@
 
 ---
 
-## Option A — Native Python `venv` + `systemd` (Recommended for Pi Hosts Without Docker)
-Uses **~80–110 MB RAM** (no Docker daemon overhead), enforces a `MemoryMax=256M` cgroup guardrail so co-hosted controllers are never starved, and updates in ~5 seconds.
+## Option A — One-Command Native Python `venv` + `systemd` Install (Recommended for Raspberry Pi)
+Uses **~80–110 MB RAM** (no Docker daemon overhead), enforces a `MemoryMax=256M` cgroup guardrail so co-hosted controllers are never starved, includes an interactive `.env` setup wizard (with live Omada probe verification), and updates in ~5 seconds.
 
-1. Clone the repo to `/opt/netorch/app` and run [install-systemd.sh](install-systemd.sh):
-   ```bash
-   sudo mkdir -p /opt/netorch && sudo chown "$(id -u):$(id -g)" /opt/netorch
-   git clone https://github.com/williamkentler/network-orchestrator.git /opt/netorch/app
-   chmod +x /opt/netorch/app/deploy/*.sh
-   /opt/netorch/app/deploy/install-systemd.sh
-   ```
-2. Create `/opt/netorch/site.env` (`chmod 600`) pointing `NETORCH_SITE_DIR` at your private site config directory and supplying `OMADA_*` / `NETORCH_*` variables.
-3. Start & verify:
-   ```bash
-   sudo systemctl start netorch
-   curl -s http://127.0.0.1:8080/healthz
-   ```
-4. Update any time with 30-second health-checked auto-rollback:
-   ```bash
-   SITE_REPO_DIR=/opt/site-repo /opt/netorch/app/deploy/update-systemd.sh
-   ```
+```bash
+curl -fsSL https://raw.githubusercontent.com/williamkentler/network-orchestrator/main/deploy/install.sh | bash
+```
+
+Update any time afterwards with automatic 30-second `/healthz` rollback:
+```bash
+/opt/netorch/app/deploy/update-systemd.sh
+```
 
 ---
 

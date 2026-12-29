@@ -4,9 +4,18 @@ set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-/opt/netorch}"
 APP_REPO_DIR="${APP_REPO_DIR:-${INSTALL_DIR}/app}"
-SITE_REPO_DIR="${SITE_REPO_DIR:-}"
+ENV_FILE="${ENV_FILE:-${INSTALL_DIR}/site.env}"
 VENV_DIR="${VENV_DIR:-${INSTALL_DIR}/venv}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8080/healthz}"
+
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE" || true
+  set +a
+fi
+
+SITE_REPO_DIR="${SITE_REPO_DIR:-}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${NETORCH_PORT:-8080}/healthz}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-30}"
 
 PREV_SHA="$(git -C "$APP_REPO_DIR" rev-parse HEAD)"

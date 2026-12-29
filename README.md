@@ -6,6 +6,12 @@
 
 ## Quickstart (`v0.1` MVP)
 
+### One-Command Raspberry Pi / Linux Install (Native Python + `systemd` + Setup Wizard)
+```bash
+curl -fsSL https://raw.githubusercontent.com/williamkentler/network-orchestrator/main/deploy/install.sh | bash
+```
+
+### Local Development / Shadow Mode
 ```bash
 python -m venv .venv
 # Linux/macOS: source .venv/bin/activate
