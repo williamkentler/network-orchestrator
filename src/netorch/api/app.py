@@ -46,6 +46,7 @@ from .schemas import (
     DiscoveryResponse,
     FixtureExportResponse,
     HealthResponse,
+    Layer3TopologyResponse,
     TelemetrySeriesResponse,
     TwinSnapshotResponse,
 )
@@ -526,6 +527,10 @@ def create_app(
     @app.get("/api/v1/twin", response_model=TwinSnapshotResponse)
     async def twin() -> TwinSnapshotResponse:
         return service.twin_snapshot()
+
+    @app.get("/api/v1/topology/layer3", response_model=Layer3TopologyResponse)
+    async def layer3_topology() -> Layer3TopologyResponse:
+        return service.layer3_topology()
 
     @app.get("/api/v1/devices/{role_id}", response_model=DeviceDetailResponse)
     async def device_detail(

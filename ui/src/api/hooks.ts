@@ -20,6 +20,14 @@ export function useTwin() {
   });
 }
 
+export function useLayer3Topology() {
+  return useQuery({
+    queryKey: ['layer3-topology'],
+    queryFn: api.layer3Topology,
+    refetchInterval: 15_000,
+  });
+}
+
 export function useSummary(hours = 168) {
   return useQuery({
     queryKey: ['summary', hours],

@@ -18,6 +18,7 @@ from .api.schemas import (
     DiscoveryResponse,
     FixtureExportResponse,
     HealthResponse,
+    Layer3TopologyResponse,
     TelemetryPoint,
     TelemetrySeriesResponse,
     TwinDeviceView,
@@ -25,6 +26,7 @@ from .api.schemas import (
 )
 from .engine import OrchestratorCoordinator
 from .engine.bottleneck import TopologyGraph
+from .engine.layer3 import build_layer3_topology
 from .models import (
     BottleneckFinding,
     DeviceSpec,
@@ -140,6 +142,15 @@ class OrchestratorService:
             observations=dict(c.recorder.observations),
             capabilities=dict(c.recorder.capabilities),
             active_issues=list(c.recorder.active_issues.values()),
+        )
+
+    def layer3_topology(self) -> Layer3TopologyResponse:
+        c = self.coordinator
+        return build_layer3_topology(
+            c.bundle,
+            c.recorder.observations,
+            c.active_clients(),
+            revision=c.revision,
         )
 
     def device_detail(

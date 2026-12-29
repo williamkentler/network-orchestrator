@@ -90,6 +90,26 @@ class PowerLinkSpec(BaseModel):
     poe_from: str | None = None  # optional switch role_id if PoE-powered
 
 
+class NetworkSegmentSpec(BaseModel):
+    """Optional declarative Layer 3 subnet / VLAN segment in topology.yaml."""
+
+    network_id: str = Field(..., pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    name: str
+    cidr: str | None = None
+    vlan_id: int | None = Field(default=None, ge=1, le=4094)
+    gateway_role_id: str | None = None
+    gateway_ip: str | None = None
+    dhcp_role_id: str | None = None
+    domain: Literal["it", "av_conventional", "av_milan", "wan", "power"] = "it"
+    internet_access: Literal["routed", "nat", "air_gapped", "l2_only"] = "routed"
+    routable_to: list[str] = Field(default_factory=list)
+    member_roles: list[str] = Field(
+        default_factory=list,
+        description="Optional explicit member role_ids (useful for L2-only or unaddressed segments).",
+    )
+    notes: str | None = None
+
+
 class ProtectedWindowSpec(BaseModel):
     """Recurring live-event/service window protecting critical devices from disruptive changes."""
 
@@ -131,11 +151,12 @@ class SiteMetadata(BaseModel):
 
 
 class TopologySpec(BaseModel):
-    """Device, network uplink, and power graph definitions from topology.yaml."""
+    """Device, network uplink, power graph, and optional Layer 3 subnet definitions from topology.yaml."""
 
     devices: list[DeviceSpec] = Field(default_factory=list)
     links: list[LinkSpec] = Field(default_factory=list)
     power_links: list[PowerLinkSpec] = Field(default_factory=list)
+    networks: list[NetworkSegmentSpec] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def ensure_unique_role_ids(self) -> TopologySpec:

@@ -151,3 +151,72 @@ class FixtureExportResponse(BaseModel):
     endpoint: str | None = None
     http_status: int | None = None
     payload: Any
+
+
+class Layer3MemberNode(BaseModel):
+    """Modeled device participating in a Layer 3 network / VLAN segment."""
+
+    role_id: str
+    display_name: str
+    role: DeviceRole
+    ip_address: str | None = None
+    status: Literal["up", "degraded", "down", "unknown"] = "unknown"
+    is_gateway: bool = False
+    is_dhcp: bool = False
+    is_multi_homed: bool = False
+    interface_label: str | None = None
+
+
+class Layer3ClientSummary(BaseModel):
+    """Active client observed inside a Layer 3 subnet / VLAN."""
+
+    mac_address: str
+    ip_address: str | None = None
+    name: str | None = None
+    wireless: bool = False
+    ssid: str | None = None
+    switch_name: str | None = None
+    port: int | None = None
+    vlan_id: int | None = None
+    modeled_role_id: str | None = None
+
+
+class Layer3NetworkView(BaseModel):
+    """Logical Layer 3 subnet / VLAN container rendered in the L3 Diagram."""
+
+    network_id: str
+    name: str
+    cidr: str | None = None
+    vlan_id: int | None = None
+    domain: Literal["it", "av_conventional", "av_milan", "wan", "power"] = "it"
+    internet_access: Literal["routed", "nat", "air_gapped", "l2_only"] = "routed"
+    gateway_role_id: str | None = None
+    gateway_ip: str | None = None
+    dhcp_role_id: str | None = None
+    inferred: bool = False
+    members: list[Layer3MemberNode] = Field(default_factory=list)
+    clients: list[Layer3ClientSummary] = Field(default_factory=list)
+    client_count: int = 0
+    notes: str | None = None
+
+
+class Layer3RouteEdge(BaseModel):
+    """Logical Layer 3 routing, NAT, uplink, or dual-homed relationship between segments."""
+
+    edge_id: str
+    source_id: str  # network_id or "internet"
+    target_id: str  # network_id or "internet"
+    via_role_id: str | None = None
+    route_type: Literal["uplink", "nat", "routed", "air_gapped", "dual_homed"] = "routed"
+    label: str = ""
+
+
+class Layer3TopologyResponse(BaseModel):
+    """Complete Layer 3 / VLAN topology projection for the L3 Diagram."""
+
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    revision: int = 0
+    networks: list[Layer3NetworkView] = Field(default_factory=list)
+    routes: list[Layer3RouteEdge] = Field(default_factory=list)
+    multi_homed_roles: list[str] = Field(default_factory=list)
+

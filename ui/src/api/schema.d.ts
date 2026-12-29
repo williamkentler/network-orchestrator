@@ -226,6 +226,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/topology/layer3": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Layer3 Topology */
+        get: operations["layer3_topology_api_v1_topology_layer3_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/twin": {
         parameters: {
             query?: never;
@@ -718,6 +735,164 @@ export interface components {
              * Format: date-time
              */
             ts?: string;
+        };
+        /**
+         * Layer3ClientSummary
+         * @description Active client observed inside a Layer 3 subnet / VLAN.
+         */
+        Layer3ClientSummary: {
+            /** Ip Address */
+            ip_address?: string | null;
+            /** Mac Address */
+            mac_address: string;
+            /** Modeled Role Id */
+            modeled_role_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Port */
+            port?: number | null;
+            /** Ssid */
+            ssid?: string | null;
+            /** Switch Name */
+            switch_name?: string | null;
+            /** Vlan Id */
+            vlan_id?: number | null;
+            /**
+             * Wireless
+             * @default false
+             */
+            wireless: boolean;
+        };
+        /**
+         * Layer3MemberNode
+         * @description Modeled device participating in a Layer 3 network / VLAN segment.
+         */
+        Layer3MemberNode: {
+            /** Display Name */
+            display_name: string;
+            /** Interface Label */
+            interface_label?: string | null;
+            /** Ip Address */
+            ip_address?: string | null;
+            /**
+             * Is Dhcp
+             * @default false
+             */
+            is_dhcp: boolean;
+            /**
+             * Is Gateway
+             * @default false
+             */
+            is_gateway: boolean;
+            /**
+             * Is Multi Homed
+             * @default false
+             */
+            is_multi_homed: boolean;
+            role: components["schemas"]["DeviceRole"];
+            /** Role Id */
+            role_id: string;
+            /**
+             * Status
+             * @default unknown
+             * @enum {string}
+             */
+            status: "up" | "degraded" | "down" | "unknown";
+        };
+        /**
+         * Layer3NetworkView
+         * @description Logical Layer 3 subnet / VLAN container rendered in the L3 Diagram.
+         */
+        Layer3NetworkView: {
+            /** Cidr */
+            cidr?: string | null;
+            /**
+             * Client Count
+             * @default 0
+             */
+            client_count: number;
+            /** Clients */
+            clients?: components["schemas"]["Layer3ClientSummary"][];
+            /** Dhcp Role Id */
+            dhcp_role_id?: string | null;
+            /**
+             * Domain
+             * @default it
+             * @enum {string}
+             */
+            domain: "it" | "av_conventional" | "av_milan" | "wan" | "power";
+            /** Gateway Ip */
+            gateway_ip?: string | null;
+            /** Gateway Role Id */
+            gateway_role_id?: string | null;
+            /**
+             * Inferred
+             * @default false
+             */
+            inferred: boolean;
+            /**
+             * Internet Access
+             * @default routed
+             * @enum {string}
+             */
+            internet_access: "routed" | "nat" | "air_gapped" | "l2_only";
+            /** Members */
+            members?: components["schemas"]["Layer3MemberNode"][];
+            /** Name */
+            name: string;
+            /** Network Id */
+            network_id: string;
+            /** Notes */
+            notes?: string | null;
+            /** Vlan Id */
+            vlan_id?: number | null;
+        };
+        /**
+         * Layer3RouteEdge
+         * @description Logical Layer 3 routing, NAT, uplink, or dual-homed relationship between segments.
+         */
+        Layer3RouteEdge: {
+            /** Edge Id */
+            edge_id: string;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Route Type
+             * @default routed
+             * @enum {string}
+             */
+            route_type: "uplink" | "nat" | "routed" | "air_gapped" | "dual_homed";
+            /** Source Id */
+            source_id: string;
+            /** Target Id */
+            target_id: string;
+            /** Via Role Id */
+            via_role_id?: string | null;
+        };
+        /**
+         * Layer3TopologyResponse
+         * @description Complete Layer 3 / VLAN topology projection for the L3 Diagram.
+         */
+        Layer3TopologyResponse: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at?: string;
+            /** Multi Homed Roles */
+            multi_homed_roles?: string[];
+            /** Networks */
+            networks?: components["schemas"]["Layer3NetworkView"][];
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /** Routes */
+            routes?: components["schemas"]["Layer3RouteEdge"][];
         };
         /**
          * LinkMedium
@@ -1628,6 +1803,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    layer3_topology_api_v1_topology_layer3_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Layer3TopologyResponse"];
                 };
             };
         };

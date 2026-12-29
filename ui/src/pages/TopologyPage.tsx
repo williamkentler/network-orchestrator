@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowUpRight, BatteryWarning, ShieldCheck, ZoomIn, ZoomOut } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, BatteryWarning, Cable, Layers, ShieldCheck, ZoomIn, ZoomOut } from 'lucide-react';
 import type { LinkSpec, TwinDeviceView } from '../api/client';
-import { useTelemetry, useTwin } from '../api/hooks';
+import { useLayer3Topology, useTelemetry, useTwin } from '../api/hooks';
 import { Badge } from '../components/Badge';
 import { Card } from '../components/Card';
+import { Layer3Diagram } from '../components/Layer3Diagram';
 import { TelemetryChart } from '../components/TelemetryChart';
 import { formatUptime } from '../lib/format';
 
@@ -16,7 +17,14 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export function TopologyPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mapMode = searchParams.get('view') === 'layer3' ? 'layer3' : 'physical';
+  const setMapMode = (mode: 'physical' | 'layer3') => {
+    setSearchParams(mode === 'layer3' ? { view: 'layer3' } : {}, { replace: true });
+  };
+
   const { data: twin, isLoading } = useTwin();
+  const { data: layer3, isLoading: l3Loading } = useLayer3Topology();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [showUpsOverlay, setShowUpsOverlay] = useState(true);
@@ -27,6 +35,13 @@ export function TopologyPage() {
     [twin, selectedId],
   );
   const selectedObs = selectedId ? twin?.observations[selectedId] : undefined;
+  const selectedL3Networks = useMemo(
+    () =>
+      selectedId && layer3
+        ? (layer3.networks ?? []).filter((n) => n.members?.some((m) => m.role_id === selectedId))
+        : [],
+    [selectedId, layer3],
+  );
 
   const { data: latencySeries } = useTelemetry(selectedId ?? '', 'latency_ms', 24);
 
@@ -132,61 +147,108 @@ export function TopologyPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-100">Interactive Network Map</h1>
+          <h1 className="text-xl font-bold text-slate-100">Network Maps</h1>
           <p className="mt-0.5 text-sm text-slate-400">
-            Click any device to inspect its live state and highlight its downstream blast radius.
+            {mapMode === 'physical'
+              ? 'Physical (L1/L2) uplinks, link speeds, UPS coverage, and downstream blast radius.'
+              : 'Logical Layer 3 subnets, VLAN boundaries, gateways, internet posture, and multi-homed nodes.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={domainFilter}
-            onChange={(e) => setDomainFilter(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200"
-          >
-            <option value="all">All Domains</option>
-            <option value="it">IT Fabric (+ WAN)</option>
-            <option value="av_conventional">Conventional AV</option>
-            <option value="av_milan">Milan / AVB</option>
-            <option value="power">Power / UPS</option>
-          </select>
-
-          <button
-            type="button"
-            onClick={() => setShowUpsOverlay((v) => !v)}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
-              showUpsOverlay
-                ? 'border-amber-600/60 bg-amber-950/50 text-amber-200'
-                : 'border-slate-700 bg-slate-900 text-slate-400'
-            }`}
-          >
-            UPS Overlay: {showUpsOverlay ? 'ON' : 'OFF'}
-          </button>
-
-          <div className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900">
+          {/* Physical vs Layer 3 View Switcher */}
+          <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
-              className="p-1.5 text-slate-300 hover:bg-slate-800 rounded-l-lg cursor-pointer"
-              title="Zoom out"
+              onClick={() => setMapMode('physical')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold cursor-pointer transition-colors ${
+                mapMode === 'physical'
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
             >
-              <ZoomOut className="h-3.5 w-3.5" />
+              <Cable className="h-3.5 w-3.5" /> Physical (L1/L2)
             </button>
-            <span className="px-2 text-xs text-slate-400">{Math.round(zoom * 100)}%</span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
-              className="p-1.5 text-slate-300 hover:bg-slate-800 rounded-r-lg cursor-pointer"
-              title="Zoom in"
+              onClick={() => setMapMode('layer3')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold cursor-pointer transition-colors ${
+                mapMode === 'layer3'
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
             >
-              <ZoomIn className="h-3.5 w-3.5" />
+              <Layers className="h-3.5 w-3.5" /> Layer 3 (Subnets &amp; VLANs)
             </button>
           </div>
+
+          {mapMode === 'physical' && (
+            <>
+              <select
+                value={domainFilter}
+                onChange={(e) => setDomainFilter(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200"
+              >
+                <option value="all">All Domains</option>
+                <option value="it">IT Fabric (+ WAN)</option>
+                <option value="av_conventional">Conventional AV</option>
+                <option value="av_milan">Milan / AVB</option>
+                <option value="power">Power / UPS</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setShowUpsOverlay((v) => !v)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                  showUpsOverlay
+                    ? 'border-amber-600/60 bg-amber-950/50 text-amber-200'
+                    : 'border-slate-700 bg-slate-900 text-slate-400'
+                }`}
+              >
+                UPS Overlay: {showUpsOverlay ? 'ON' : 'OFF'}
+              </button>
+
+              <div className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+                  className="p-1.5 text-slate-300 hover:bg-slate-800 rounded-l-lg cursor-pointer"
+                  title="Zoom out"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="px-2 text-xs text-slate-400">{Math.round(zoom * 100)}%</span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+                  className="p-1.5 text-slate-300 hover:bg-slate-800 rounded-r-lg cursor-pointer"
+                  title="Zoom in"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className={selectedDevice ? 'xl:col-span-8' : 'xl:col-span-12'}>
+          {mapMode === 'layer3' ? (
+            l3Loading || !layer3 ? (
+              <Card>
+                <div className="py-16 text-center text-sm text-slate-500">
+                  Building Layer 3 subnet &amp; VLAN diagram…
+                </div>
+              </Card>
+            ) : (
+              <Layer3Diagram
+                data={layer3}
+                selectedRoleId={selectedId}
+                onSelectRole={(rid) => setSelectedId((cur) => (cur === rid ? null : rid))}
+              />
+            )
+          ) : (
           <Card>
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400 mb-3">
               <span className="inline-flex items-center gap-1.5">
@@ -370,6 +432,7 @@ export function TopologyPage() {
               </div>
             )}
           </Card>
+          )}
         </div>
 
         {/* Inspector Drawer */}
@@ -427,6 +490,31 @@ export function TopologyPage() {
                     </dd>
                   </div>
                 </dl>
+
+                {selectedL3Networks.length > 0 && (
+                  <div>
+                    <div className="font-semibold text-slate-200 mb-1.5">
+                      Layer 3 Networks ({selectedL3Networks.length})
+                    </div>
+                    <div className="space-y-1">
+                      {selectedL3Networks.map((net) => {
+                        const member = net.members?.find((m) => m.role_id === selectedId);
+                        return (
+                          <div
+                            key={net.network_id}
+                            className="flex items-center justify-between rounded-md border border-slate-800 bg-slate-950/70 px-2.5 py-1.5"
+                          >
+                            <span className="text-slate-200 font-medium">
+                              {net.vlan_id != null ? `VLAN ${net.vlan_id} · ` : ''}
+                              {net.name}
+                            </span>
+                            <code className="text-sky-300">{member?.ip_address ?? net.cidr ?? 'L2'}</code>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <div className="font-semibold text-slate-200 mb-1.5">

@@ -1175,6 +1175,395 @@
         "title": "IncidentEvent",
         "type": "object"
       },
+      "Layer3ClientSummary": {
+        "description": "Active client observed inside a Layer 3 subnet / VLAN.",
+        "properties": {
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "mac_address": {
+            "title": "Mac Address",
+            "type": "string"
+          },
+          "modeled_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modeled Role Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "ssid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssid"
+          },
+          "switch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Name"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          },
+          "wireless": {
+            "default": false,
+            "title": "Wireless",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mac_address"
+        ],
+        "title": "Layer3ClientSummary",
+        "type": "object"
+      },
+      "Layer3MemberNode": {
+        "description": "Modeled device participating in a Layer 3 network / VLAN segment.",
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "interface_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interface Label"
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "is_dhcp": {
+            "default": false,
+            "title": "Is Dhcp",
+            "type": "boolean"
+          },
+          "is_gateway": {
+            "default": false,
+            "title": "Is Gateway",
+            "type": "boolean"
+          },
+          "is_multi_homed": {
+            "default": false,
+            "title": "Is Multi Homed",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/DeviceRole"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "unknown",
+            "enum": [
+              "up",
+              "degraded",
+              "down",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role_id",
+          "display_name",
+          "role"
+        ],
+        "title": "Layer3MemberNode",
+        "type": "object"
+      },
+      "Layer3NetworkView": {
+        "description": "Logical Layer 3 subnet / VLAN container rendered in the L3 Diagram.",
+        "properties": {
+          "cidr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cidr"
+          },
+          "client_count": {
+            "default": 0,
+            "title": "Client Count",
+            "type": "integer"
+          },
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/Layer3ClientSummary"
+            },
+            "title": "Clients",
+            "type": "array"
+          },
+          "dhcp_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dhcp Role Id"
+          },
+          "domain": {
+            "default": "it",
+            "enum": [
+              "it",
+              "av_conventional",
+              "av_milan",
+              "wan",
+              "power"
+            ],
+            "title": "Domain",
+            "type": "string"
+          },
+          "gateway_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Ip"
+          },
+          "gateway_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Role Id"
+          },
+          "inferred": {
+            "default": false,
+            "title": "Inferred",
+            "type": "boolean"
+          },
+          "internet_access": {
+            "default": "routed",
+            "enum": [
+              "routed",
+              "nat",
+              "air_gapped",
+              "l2_only"
+            ],
+            "title": "Internet Access",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/Layer3MemberNode"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "network_id": {
+            "title": "Network Id",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          }
+        },
+        "required": [
+          "network_id",
+          "name"
+        ],
+        "title": "Layer3NetworkView",
+        "type": "object"
+      },
+      "Layer3RouteEdge": {
+        "description": "Logical Layer 3 routing, NAT, uplink, or dual-homed relationship between segments.",
+        "properties": {
+          "edge_id": {
+            "title": "Edge Id",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
+          "route_type": {
+            "default": "routed",
+            "enum": [
+              "uplink",
+              "nat",
+              "routed",
+              "air_gapped",
+              "dual_homed"
+            ],
+            "title": "Route Type",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          },
+          "via_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Role Id"
+          }
+        },
+        "required": [
+          "edge_id",
+          "source_id",
+          "target_id"
+        ],
+        "title": "Layer3RouteEdge",
+        "type": "object"
+      },
+      "Layer3TopologyResponse": {
+        "description": "Complete Layer 3 / VLAN topology projection for the L3 Diagram.",
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "multi_homed_roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Multi Homed Roles",
+            "type": "array"
+          },
+          "networks": {
+            "items": {
+              "$ref": "#/components/schemas/Layer3NetworkView"
+            },
+            "title": "Networks",
+            "type": "array"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/Layer3RouteEdge"
+            },
+            "title": "Routes",
+            "type": "array"
+          }
+        },
+        "title": "Layer3TopologyResponse",
+        "type": "object"
+      },
       "LinkMedium": {
         "enum": [
           "os2_fibre",
@@ -2983,6 +3372,24 @@
           }
         },
         "summary": "Telemetry"
+      }
+    },
+    "/api/v1/topology/layer3": {
+      "get": {
+        "operationId": "layer3_topology_api_v1_topology_layer3_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Layer3TopologyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Layer3 Topology"
       }
     },
     "/api/v1/twin": {

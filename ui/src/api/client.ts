@@ -19,6 +19,11 @@ export type PluginIssue = components['schemas']['PluginIssue'];
 export type TelemetrySeriesResponse = components['schemas']['TelemetrySeriesResponse'];
 export type BurstStatusResponse = components['schemas']['BurstStatusResponse'];
 export type LinkSpec = components['schemas']['LinkSpec'];
+export type Layer3TopologyResponse = components['schemas']['Layer3TopologyResponse'];
+export type Layer3NetworkView = components['schemas']['Layer3NetworkView'];
+export type Layer3MemberNode = components['schemas']['Layer3MemberNode'];
+export type Layer3ClientSummary = components['schemas']['Layer3ClientSummary'];
+export type Layer3RouteEdge = components['schemas']['Layer3RouteEdge'];
 
 export class ApiError extends Error {
   status: number;
@@ -54,6 +59,7 @@ export const api = {
   health: () => fetchJson<HealthResponse>('/healthz'),
   summary: (hours = 168) => fetchJson<SinceLastVisitSummary>(`/api/v1/summary?hours=${hours}`),
   twin: () => fetchJson<TwinSnapshotResponse>('/api/v1/twin'),
+  layer3Topology: () => fetchJson<Layer3TopologyResponse>('/api/v1/topology/layer3'),
   deviceDetail: (roleId: string, hours = 168) =>
     fetchJson<DeviceDetailResponse>(
       `/api/v1/devices/${encodeURIComponent(roleId)}?hours=${hours}`,

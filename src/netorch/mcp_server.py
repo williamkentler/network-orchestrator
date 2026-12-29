@@ -71,6 +71,11 @@ MCP_TOOL_SPECS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "get_layer3_topology",
+        "description": "Return the logical Layer 3 diagram model (VLANs, IPv4 subnets, gateways, internet posture, routes, and multi-homed devices).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "get_device_detail",
         "description": "Return secret-safe spec, live observation, capabilities, issues, and available metrics for one device role_id.",
         "inputSchema": {
@@ -266,6 +271,9 @@ async def _execute_mcp_tool(
             "active_issues": [i.model_dump(mode="json") for i in snap.active_issues],
         }
 
+    if tool_name == "get_layer3_topology":
+        return service.layer3_topology().model_dump(mode="json")
+
     if tool_name == "get_device_detail":
         role_id = str(args.get("role_id", "")).strip()
         if not role_id:
@@ -352,6 +360,11 @@ def build_mcp_server(settings: AppSettings) -> Any:
         """Probe site capabilities and return hardware/topology bottlenecks with What-If upgrades."""
         await coordinator.probe_all_capabilities()
         return redact_data(await _execute_mcp_tool("get_topology_and_bottlenecks", {}, service))
+
+    @mcp.tool()
+    async def get_layer3_topology() -> dict[str, Any]:
+        """Return logical Layer 3 subnets, VLANs, gateways, routing posture, and multi-homed nodes."""
+        return redact_data(await _execute_mcp_tool("get_layer3_topology", {}, service))
 
     @mcp.tool()
     async def get_device_detail(role_id: str, hours: int = 168) -> dict[str, Any]:
