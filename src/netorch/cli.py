@@ -16,6 +16,7 @@ from .config import AppSettings, load_site_bundle
 from .drivers import OmadaOpenApiDriver
 from .engine import OrchestratorCoordinator
 from .mcp_server import build_mcp_server
+from .plugins import PluginManager
 from .storage import FlightRecorder
 
 
@@ -31,15 +32,52 @@ def _cmd_check_site(site_dir: Path) -> int:
     return 0
 
 
+async def _run_probe(site_dir: Path, role_id: str | None) -> int:
+    bundle = load_site_bundle(site_dir)
+    pm = PluginManager(autoload_entrypoints=True)
+    await pm.startup_all()
+    results = []
+    try:
+        targets = (
+            [d for d in bundle.topology.devices if d.identity.role_id == role_id]
+            if role_id
+            else [d for d in bundle.topology.devices if d.driver.name != "passive"]
+        )
+        if role_id and not targets:
+            print(json.dumps({"ok": False, "error": f"Unknown role_id: {role_id}"}, indent=2))
+            return 1
+        for dev in targets:
+            plugin = pm.resolve(dev.driver.name)
+            if plugin is None:
+                results.append(
+                    {
+                        "ok": False,
+                        "plugin_id": dev.driver.name,
+                        "role_id": dev.identity.role_id,
+                        "summary": f"Plugin '{dev.driver.name}' is not installed",
+                    }
+                )
+                continue
+            res = await plugin.test_connection(dev)
+            results.append(res.model_dump(mode="json"))
+    finally:
+        await pm.shutdown_all()
+
+    print(json.dumps(results, indent=2))
+    return 0 if all(r.get("ok") for r in results) else 1
+
+
 async def _run_bottlenecks(site_dir: Path, data_dir: Path, as_json: bool) -> int:
     settings = AppSettings(site_dir=site_dir, data_dir=data_dir, read_only=True)
     bundle = load_site_bundle(site_dir)
     recorder = FlightRecorder(data_dir)
     coord = OrchestratorCoordinator(bundle, recorder, settings)
     try:
+        await coord.plugins.startup_all()
         await coord.probe_all_capabilities()
         findings = coord.bottlenecks()
     finally:
+        await coord.plugins.shutdown_all()
         recorder.close()
 
     if as_json:
@@ -71,6 +109,14 @@ def main(argv: list[str] | None = None) -> None:
 
     p_check = sub.add_parser("check-site", help="Validate SITE_DIR YAML schemas")
     p_check.add_argument("--site-dir", type=Path, default=Path("./examples/campus-site"))
+
+    p_probe = sub.add_parser(
+        "probe",
+        help="Vendor-neutral plugin connectivity test (omada, openwrt, ddwrt, ping_probe, nut_ups)",
+    )
+    p_probe.add_argument("--site-dir", type=Path, default=Path("./examples/campus-site"))
+    p_probe.add_argument("--role-id", default=None, help="Optional single device role_id to test")
+    p_probe.add_argument("--env-file", type=Path, default=None, help="Optional local .env file")
 
     p_bn = sub.add_parser("bottlenecks", help="Run capability & bottleneck analysis against SITE_DIR")
     p_bn.add_argument("--site-dir", type=Path, default=Path("./examples/campus-site"))
@@ -114,6 +160,13 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command == "check-site":
         raise SystemExit(_cmd_check_site(args.site_dir))
+
+    if args.command == "probe":
+        if args.env_file:
+            load_dotenv(args.env_file, override=True)
+        else:
+            load_dotenv()
+        raise SystemExit(asyncio.run(_run_probe(args.site_dir, args.role_id)))
 
     if args.command == "bottlenecks":
         if args.env_file:

@@ -71,12 +71,26 @@ def test_plugin_manager_discovers_builtin_entrypoints_and_fails_loud() -> None:
     pm = PluginManager(autoload_entrypoints=True)
     descriptors = {d.plugin_id: d for d in pm.list_descriptors()}
 
-    for expected in ("passive", "ping_probe", "omada", "nut_ups", "lan_discovery"):
+    for expected in (
+        "passive",
+        "ping_probe",
+        "omada",
+        "openwrt",
+        "ddwrt",
+        "nut_ups",
+        "lan_discovery",
+    ):
         assert expected in descriptors, f"Missing built-in entry point: {expected}"
 
     assert pm.is_controller_hub("omada") is True
     assert pm.is_controller_hub("ping_probe") is False
+    assert pm.is_controller_hub("openwrt") is False
+    assert pm.is_controller_hub("ddwrt") is False
     assert "StateObserver" in descriptors["omada"].traits
+    assert "IntentPlanner" in descriptors["openwrt"].traits
+    assert descriptors["openwrt"].supports_atomic_rollback is True
+    assert descriptors["ddwrt"].supports_burst_mode is False
+    assert descriptors["ddwrt"].max_concurrency == 1
     assert "DiscoverySource" in descriptors["lan_discovery"].traits
 
     # Fail loud: unknown plugin must NOT silently fall back to passive

@@ -36,6 +36,8 @@ netorch = "netorch.cli:main"
 passive = "netorch.plugins.passive:create_plugin"
 ping_probe = "netorch.plugins.ping_probe:create_plugin"
 omada = "netorch.plugins.omada:create_plugin"
+openwrt = "netorch.plugins.openwrt:create_plugin"
+ddwrt = "netorch.plugins.ddwrt:create_plugin"
 nut_ups = "netorch.plugins.nut_ups:create_plugin"
 lan_discovery = "netorch.plugins.lan_discovery:create_plugin"
 

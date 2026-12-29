@@ -8,9 +8,24 @@ Separates:
 
 from __future__ import annotations
 
+import re
 import uuid
 
 from pydantic import BaseModel, Field, field_validator
+
+_MAC_HEX_RE = re.compile(r"^[0-9A-F]{12}$")
+
+
+def normalize_mac(value: str | None) -> str | None:
+    """Normalize a MAC address into canonical uppercase colon-separated form, or None."""
+    if value is None:
+        return None
+    raw = value.strip().upper().replace("-", "").replace(":", "").replace(".", "")
+    if not raw:
+        return None
+    if _MAC_HEX_RE.match(raw):
+        return ":".join(raw[i : i + 2] for i in range(0, 12, 2))
+    return None
 
 
 class HardwareAnchor(BaseModel):
@@ -24,11 +39,11 @@ class HardwareAnchor(BaseModel):
 
     @field_validator("mac_address")
     @classmethod
-    def normalize_mac(cls, value: str | None) -> str | None:
+    def _normalize_mac_field(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip().upper().replace("-", ":")
-        return cleaned or None
+        return normalize_mac(cleaned) or cleaned or None
 
 
 class DeviceIdentity(BaseModel):

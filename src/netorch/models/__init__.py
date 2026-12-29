@@ -9,7 +9,7 @@ from .capabilities import (
     ManagementScope,
     TransportClass,
 )
-from .identity import DeviceIdentity, HardwareAnchor
+from .identity import DeviceIdentity, HardwareAnchor, normalize_mac
 from .telemetry import (
     BottleneckFinding,
     DeviceObservation,
@@ -67,4 +67,5 @@ __all__ = [
     "TransportClass",
     "UplinkObservation",
     "WhatIfUpgrade",
+    "normalize_mac",
 ]
