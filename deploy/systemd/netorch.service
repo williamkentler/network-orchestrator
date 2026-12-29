@@ -1,0 +1,22 @@
+[Unit]
+Description=network-orchestrator (Home Assistant for Networks)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=NETORCH_USER
+WorkingDirectory=/opt/netorch
+Environment="NETORCH_BIND_HOST=0.0.0.0"
+Environment="NETORCH_PORT=8080"
+Environment="NETORCH_DATA_DIR=/opt/netorch/data"
+EnvironmentFile=/opt/netorch/site.env
+ExecStart=/opt/netorch/venv/bin/netorch serve --site-dir ${NETORCH_SITE_DIR} --data-dir ${NETORCH_DATA_DIR} --host ${NETORCH_BIND_HOST} --port ${NETORCH_PORT} --read-only
+Restart=on-failure
+RestartSec=5
+# Protect co-hosted services (e.g. Omada Controller) on RAM-constrained Pis
+MemoryMax=256M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
