@@ -31,6 +31,7 @@ from netorch.plugins import (
 
 FORBIDDEN_VENDOR_MODULES = {
     "omada",
+    "tplink_jetstream",
     "openwrt",
     "ddwrt",
     "nut_ups",
@@ -75,6 +76,7 @@ def test_plugin_manager_discovers_builtin_entrypoints_and_fails_loud() -> None:
         "passive",
         "ping_probe",
         "omada",
+        "tplink_jetstream",
         "openwrt",
         "ddwrt",
         "nut_ups",
