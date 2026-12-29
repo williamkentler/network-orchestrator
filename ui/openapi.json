@@ -1,0 +1,3046 @@
+{
+  "components": {
+    "schemas": {
+      "AssuranceLevel": {
+        "description": "Honest confidence badge for observed data and capability assessments.",
+        "enum": [
+          "verified",
+          "inferred",
+          "best_effort"
+        ],
+        "title": "AssuranceLevel",
+        "type": "string"
+      },
+      "BottleneckFinding": {
+        "description": "Hardware or topology bottleneck restricting a site-wide capability goal.",
+        "properties": {
+          "affected_downstream": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Downstream",
+            "type": "array"
+          },
+          "assurance": {
+            "$ref": "#/components/schemas/AssuranceLevel",
+            "default": "inferred"
+          },
+          "goal_id": {
+            "title": "Goal Id",
+            "type": "string"
+          },
+          "goal_title": {
+            "title": "Goal Title",
+            "type": "string"
+          },
+          "limiting_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limiting Devices",
+            "type": "array"
+          },
+          "manual_workaround": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Workaround"
+          },
+          "plain_english_reason": {
+            "title": "Plain English Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "degraded",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "what_if_upgrade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhatIfUpgrade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "goal_id",
+          "goal_title",
+          "status",
+          "plain_english_reason"
+        ],
+        "title": "BottleneckFinding",
+        "type": "object"
+      },
+      "BurstModeRequest": {
+        "description": "Idempotent request body for ``PUT /api/v1/diagnostics/burst``.",
+        "properties": {
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 10.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "BurstModeRequest",
+        "type": "object"
+      },
+      "BurstStatusResponse": {
+        "description": "Current burst-diagnostics polling status.",
+        "properties": {
+          "active_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Until"
+          },
+          "burst_mode": {
+            "title": "Burst Mode",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "burst_mode"
+        ],
+        "title": "BurstStatusResponse",
+        "type": "object"
+      },
+      "CapabilityProfile": {
+        "description": "Runtime-probed (plus optional quirk-override) capabilities for a device.",
+        "properties": {
+          "atomic_rollback": {
+            "default": false,
+            "title": "Atomic Rollback",
+            "type": "boolean"
+          },
+          "capabilities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CapabilitySupport"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "driver_name": {
+            "title": "Driver Name",
+            "type": "string"
+          },
+          "management_scope": {
+            "$ref": "#/components/schemas/ManagementScope",
+            "default": "passive_twin"
+          },
+          "operating_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operating Mode"
+          },
+          "probed_at": {
+            "format": "date-time",
+            "title": "Probed At",
+            "type": "string"
+          },
+          "quality_tier": {
+            "$ref": "#/components/schemas/DriverQualityTier",
+            "default": "bronze"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          },
+          "transport_class": {
+            "$ref": "#/components/schemas/TransportClass",
+            "default": "passive"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "role_id",
+          "driver_name"
+        ],
+        "title": "CapabilityProfile",
+        "type": "object"
+      },
+      "CapabilitySupport": {
+        "description": "Support status for a single named capability on a device.",
+        "properties": {
+          "assurance": {
+            "$ref": "#/components/schemas/AssuranceLevel",
+            "default": "inferred"
+          },
+          "level": {
+            "default": "unknown",
+            "enum": [
+              "full",
+              "partial",
+              "read_only",
+              "none",
+              "unknown"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "CapabilitySupport",
+        "type": "object"
+      },
+      "CriticalGoalSpec": {
+        "description": "Site-wide capability goal evaluated by the Capability & Bottleneck Engine.",
+        "properties": {
+          "goal_id": {
+            "title": "Goal Id",
+            "type": "string"
+          },
+          "goal_type": {
+            "enum": [
+              "vlan_segmentation",
+              "wan_qos",
+              "power_resilience",
+              "backbone_reliability",
+              "cross_provider_ssid",
+              "automated_dhcp",
+              "wan_failover"
+            ],
+            "title": "Goal Type",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "scope_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scope Domains",
+            "type": "array"
+          },
+          "target_devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Devices",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal_id",
+          "title",
+          "goal_type"
+        ],
+        "title": "CriticalGoalSpec",
+        "type": "object"
+      },
+      "DeviceDetailResponse": {
+        "description": "Detailed single-device drilldown view for the UI Device Inspector.",
+        "properties": {
+          "active_issues": {
+            "items": {
+              "$ref": "#/components/schemas/PluginIssue"
+            },
+            "title": "Active Issues",
+            "type": "array"
+          },
+          "available_metrics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Metrics",
+            "type": "array"
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CapabilityProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device": {
+            "$ref": "#/components/schemas/TwinDeviceView"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent_incidents": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentEvent"
+            },
+            "title": "Recent Incidents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "DeviceDetailResponse",
+        "type": "object"
+      },
+      "DeviceIdentity": {
+        "description": "Three-tier identity anchor for any managed, observed, or passive network device.",
+        "properties": {
+          "device_uuid": {
+            "title": "Device Uuid",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/HardwareAnchor"
+          },
+          "role_id": {
+            "description": "Logical Role ID targeted by policies and topology links (survives RMA).",
+            "maxLength": 64,
+            "minLength": 2,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$",
+            "title": "Role Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role_id",
+          "display_name"
+        ],
+        "title": "DeviceIdentity",
+        "type": "object"
+      },
+      "DeviceObservation": {
+        "description": "Latest live operational snapshot for a single device (ephemeral cache plane).",
+        "properties": {
+          "assurance": {
+            "$ref": "#/components/schemas/AssuranceLevel",
+            "default": "inferred"
+          },
+          "client_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Count"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "title": "Metrics",
+            "type": "object"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "packet_loss_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packet Loss Pct"
+          },
+          "poe_watts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poe Watts"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "unknown",
+            "enum": [
+              "up",
+              "degraded",
+              "down",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uplink": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UplinkObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ups_battery_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ups Battery Pct"
+          },
+          "ups_input_voltage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ups Input Voltage"
+          },
+          "ups_load_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ups Load Pct"
+          },
+          "ups_on_battery": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ups On Battery"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          }
+        },
+        "required": [
+          "role_id"
+        ],
+        "title": "DeviceObservation",
+        "type": "object"
+      },
+      "DeviceRole": {
+        "enum": [
+          "wan_modem",
+          "gateway",
+          "core_switch",
+          "edge_switch",
+          "unmanaged_switch",
+          "av_switch",
+          "access_point",
+          "controller",
+          "inter_building_link",
+          "ups",
+          "smart_pdu",
+          "critical_endpoint",
+          "server"
+        ],
+        "title": "DeviceRole",
+        "type": "string"
+      },
+      "DiscoveredDevice": {
+        "description": "Unified discovery record correlated across all multi-source clients & DiscoverySource plugins.",
+        "properties": {
+          "ap_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ap Name"
+          },
+          "arp_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arp State"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "http_server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Server"
+          },
+          "http_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Title"
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "is_modeled": {
+            "default": false,
+            "title": "Is Modeled",
+            "type": "boolean"
+          },
+          "last_discovered_at": {
+            "format": "date-time",
+            "title": "Last Discovered At",
+            "type": "string"
+          },
+          "likely_category": {
+            "default": "unknown",
+            "title": "Likely Category",
+            "type": "string"
+          },
+          "mac_address": {
+            "title": "Mac Address",
+            "type": "string"
+          },
+          "modeled_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modeled Role Id"
+          },
+          "open_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Open Ports",
+            "type": "array"
+          },
+          "snmp_sys_descr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snmp Sys Descr"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "ssid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssid"
+          },
+          "switch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Name"
+          },
+          "switch_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Port"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "vendor": {
+            "default": "Unknown",
+            "title": "Vendor",
+            "type": "string"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          }
+        },
+        "required": [
+          "mac_address"
+        ],
+        "title": "DiscoveredDevice",
+        "type": "object"
+      },
+      "DiscoveryResponse": {
+        "description": "LAN & controller discovery response with freshness metadata.",
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredDevice"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "discovery_in_progress": {
+            "default": false,
+            "title": "Discovery In Progress",
+            "type": "boolean"
+          },
+          "last_discovery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Discovery At"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unmodeled_count": {
+            "title": "Unmodeled Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "unmodeled_count",
+          "devices"
+        ],
+        "title": "DiscoveryResponse",
+        "type": "object"
+      },
+      "DriverQualityTier": {
+        "description": "Home Assistant\u2013inspired machine-checkable driver quality scale.",
+        "enum": [
+          "bronze",
+          "silver",
+          "gold",
+          "platinum"
+        ],
+        "title": "DriverQualityTier",
+        "type": "string"
+      },
+      "FaultSnapshot": {
+        "description": "Sanitized raw vendor payload captured on error/schema mismatch (stored zstd-compressed).",
+        "properties": {
+          "captured_at": {
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "driver_name": {
+            "title": "Driver Name",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "incident_id": {
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Payload"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "incident_id",
+          "driver_name",
+          "role_id",
+          "payload"
+        ],
+        "title": "FaultSnapshot",
+        "type": "object"
+      },
+      "FixtureExportResponse": {
+        "description": "Secret-scrubbed unit-test fixture exported from a captured fault snapshot.",
+        "properties": {
+          "captured_at": {
+            "title": "Captured At",
+            "type": "string"
+          },
+          "driver_name": {
+            "title": "Driver Name",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "fixture_schema_version": {
+            "default": 1,
+            "title": "Fixture Schema Version",
+            "type": "integer"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "incident_id": {
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "payload": {
+            "title": "Payload"
+          }
+        },
+        "required": [
+          "incident_id",
+          "captured_at",
+          "driver_name",
+          "payload"
+        ],
+        "title": "FixtureExportResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HardwareAnchor": {
+        "description": "Physical hardware identifiers that can be rebound when hardware is swapped.",
+        "properties": {
+          "controller_device_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controller Device Id"
+          },
+          "firmware_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firmware Version"
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mac Address"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "serial_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serial Number"
+          }
+        },
+        "title": "HardwareAnchor",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "description": "Lightweight liveness/readiness payload returned by ``GET /healthz``.",
+        "properties": {
+          "burst_mode": {
+            "title": "Burst Mode",
+            "type": "boolean"
+          },
+          "git_sha": {
+            "title": "Git Sha",
+            "type": "string"
+          },
+          "initial_poll_complete": {
+            "default": false,
+            "title": "Initial Poll Complete",
+            "type": "boolean"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "read_only": {
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "git_sha",
+          "site_id",
+          "read_only",
+          "burst_mode"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "IncidentEvent": {
+        "description": "Tier-A flight-recorder event (state transitions, uptime resets, driver/API errors).",
+        "properties": {
+          "affected_downstream": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Downstream",
+            "type": "array"
+          },
+          "category": {
+            "enum": [
+              "state_transition",
+              "uptime_reset",
+              "power_event",
+              "driver_error",
+              "wan_failover",
+              "segmentation"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "has_raw_snapshot": {
+            "default": false,
+            "title": "Has Raw Snapshot",
+            "type": "boolean"
+          },
+          "incident_id": {
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "plain_english_summary": {
+            "title": "Plain English Summary",
+            "type": "string"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          },
+          "root_cause_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Cause Role Id"
+          },
+          "severity": {
+            "default": "warning",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "suggested_next_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Next Check"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "ts": {
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "incident_id",
+          "role_id",
+          "category",
+          "title",
+          "plain_english_summary"
+        ],
+        "title": "IncidentEvent",
+        "type": "object"
+      },
+      "LinkMedium": {
+        "enum": [
+          "os2_fibre",
+          "om_fibre",
+          "cat6a",
+          "cat5e_cat6",
+          "legacy_cat5",
+          "powerline",
+          "ptp_60ghz",
+          "ptp_5ghz",
+          "wifi",
+          "coax_hfc",
+          "cellular_4g_5g"
+        ],
+        "title": "LinkMedium",
+        "type": "string"
+      },
+      "LinkSpec": {
+        "description": "Directed physical/logical uplink edge: downstream -> upstream.",
+        "properties": {
+          "downstream": {
+            "title": "Downstream",
+            "type": "string"
+          },
+          "downstream_port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downstream Port"
+          },
+          "link_id": {
+            "title": "Link Id",
+            "type": "string"
+          },
+          "medium": {
+            "$ref": "#/components/schemas/LinkMedium",
+            "default": "cat5e_cat6"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "upstream": {
+            "title": "Upstream",
+            "type": "string"
+          },
+          "upstream_port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Port"
+          },
+          "vlan_transparent": {
+            "default": true,
+            "title": "Vlan Transparent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "link_id",
+          "downstream",
+          "upstream"
+        ],
+        "title": "LinkSpec",
+        "type": "object"
+      },
+      "ManagementScope": {
+        "enum": [
+          "controller_hub",
+          "standalone_device",
+          "passive_twin",
+          "infra_sensor"
+        ],
+        "title": "ManagementScope",
+        "type": "string"
+      },
+      "ObservedClient": {
+        "description": "Vendor-neutral active wired or wireless client reported inside ObservationBatch.",
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "ap_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ap Name"
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "mac_address": {
+            "title": "Mac Address",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "signal_level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Level"
+          },
+          "source_plugin": {
+            "default": "unknown",
+            "title": "Source Plugin",
+            "type": "string"
+          },
+          "source_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Role Id"
+          },
+          "ssid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssid"
+          },
+          "switch_mac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Mac"
+          },
+          "switch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Name"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          },
+          "wireless": {
+            "default": false,
+            "title": "Wireless",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mac_address"
+        ],
+        "title": "ObservedClient",
+        "type": "object"
+      },
+      "PluginDescriptor": {
+        "description": "Public typed DTO returned by /api/v1/plugins and MCP.",
+        "properties": {
+          "api_version": {
+            "default": 1,
+            "title": "Api Version",
+            "type": "integer"
+          },
+          "config_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Schema"
+          },
+          "default_poll_interval_seconds": {
+            "default": 30,
+            "title": "Default Poll Interval Seconds",
+            "type": "integer"
+          },
+          "default_timeout_seconds": {
+            "default": 15.0,
+            "title": "Default Timeout Seconds",
+            "type": "number"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_experimental": {
+            "default": false,
+            "title": "Is Experimental",
+            "type": "boolean"
+          },
+          "management_scope": {
+            "$ref": "#/components/schemas/ManagementScope",
+            "default": "passive_twin"
+          },
+          "max_concurrency": {
+            "default": 2,
+            "title": "Max Concurrency",
+            "type": "integer"
+          },
+          "min_poll_interval_seconds": {
+            "default": 2,
+            "title": "Min Poll Interval Seconds",
+            "type": "integer"
+          },
+          "plugin_id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "quality_tier": {
+            "$ref": "#/components/schemas/DriverQualityTier",
+            "default": "bronze"
+          },
+          "source": {
+            "default": "builtin",
+            "enum": [
+              "builtin",
+              "external"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "supports_atomic_rollback": {
+            "default": false,
+            "title": "Supports Atomic Rollback",
+            "type": "boolean"
+          },
+          "supports_burst_mode": {
+            "default": true,
+            "title": "Supports Burst Mode",
+            "type": "boolean"
+          },
+          "traits": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Traits",
+            "type": "array"
+          },
+          "transport_class": {
+            "$ref": "#/components/schemas/TransportClass",
+            "default": "passive"
+          },
+          "version": {
+            "default": "0.1.0",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "display_name"
+        ],
+        "title": "PluginDescriptor",
+        "type": "object"
+      },
+      "PluginIssue": {
+        "description": "Stateful, deduplicated repair/warning issue (Home Assistant Repairs pattern).",
+        "properties": {
+          "auto_clear_on_success": {
+            "default": true,
+            "title": "Auto Clear On Success",
+            "type": "boolean"
+          },
+          "category": {
+            "default": "plugin_health",
+            "title": "Category",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "remediation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          },
+          "severity": {
+            "default": "warning",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issue_id",
+          "role_id",
+          "plugin_id",
+          "title",
+          "summary"
+        ],
+        "title": "PluginIssue",
+        "type": "object"
+      },
+      "PowerLinkSpec": {
+        "description": "Directed power dependency edge: device -> power source (UPS, PDU, or mains).",
+        "properties": {
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "outlet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outlet"
+          },
+          "poe_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poe From"
+          },
+          "powered_by": {
+            "title": "Powered By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "powered_by"
+        ],
+        "title": "PowerLinkSpec",
+        "type": "object"
+      },
+      "ProtectedWindowSpec": {
+        "description": "Recurring live-event/service window protecting critical devices from disruptive changes.",
+        "properties": {
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "end_local": {
+            "title": "End Local",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "protected_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protected Tags",
+            "type": "array"
+          },
+          "start_local": {
+            "title": "Start Local",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "days",
+          "start_local",
+          "end_local"
+        ],
+        "title": "ProtectedWindowSpec",
+        "type": "object"
+      },
+      "SinceLastVisitSummary": {
+        "description": "Compact digest tailored for 1\u20132x/week operator check-ins.",
+        "properties": {
+          "active_issues_count": {
+            "default": 0,
+            "title": "Active Issues Count",
+            "type": "integer"
+          },
+          "blocked_goals_count": {
+            "title": "Blocked Goals Count",
+            "type": "integer"
+          },
+          "degraded_goals_count": {
+            "title": "Degraded Goals Count",
+            "type": "integer"
+          },
+          "devices_down": {
+            "title": "Devices Down",
+            "type": "integer"
+          },
+          "devices_total": {
+            "title": "Devices Total",
+            "type": "integer"
+          },
+          "devices_unknown": {
+            "title": "Devices Unknown",
+            "type": "integer"
+          },
+          "devices_up": {
+            "title": "Devices Up",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "incidents_count": {
+            "title": "Incidents Count",
+            "type": "integer"
+          },
+          "overall_health": {
+            "enum": [
+              "healthy",
+              "attention_needed",
+              "degraded"
+            ],
+            "title": "Overall Health",
+            "type": "string"
+          },
+          "power_events_count": {
+            "title": "Power Events Count",
+            "type": "integer"
+          },
+          "recent_incidents": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentEvent"
+            },
+            "title": "Recent Incidents",
+            "type": "array"
+          },
+          "site_name": {
+            "title": "Site Name",
+            "type": "string"
+          },
+          "uptime_resets_count": {
+            "title": "Uptime Resets Count",
+            "type": "integer"
+          },
+          "window_hours": {
+            "default": 168,
+            "title": "Window Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site_name",
+          "overall_health",
+          "headline",
+          "devices_total",
+          "devices_up",
+          "devices_down",
+          "devices_unknown",
+          "incidents_count",
+          "uptime_resets_count",
+          "power_events_count",
+          "blocked_goals_count",
+          "degraded_goals_count"
+        ],
+        "title": "SinceLastVisitSummary",
+        "type": "object"
+      },
+      "SiteMetadata": {
+        "description": "Top-level site configuration from site.yaml.",
+        "properties": {
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/CriticalGoalSpec"
+            },
+            "title": "Goals",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "orchestrator_host_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orchestrator Host Role Id"
+          },
+          "protected_windows": {
+            "items": {
+              "$ref": "#/components/schemas/ProtectedWindowSpec"
+            },
+            "title": "Protected Windows",
+            "type": "array"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "timezone": {
+            "default": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "name"
+        ],
+        "title": "SiteMetadata",
+        "type": "object"
+      },
+      "SystemObservation": {
+        "description": "Normalized live system health metrics reported by managed devices.",
+        "properties": {
+          "cpu_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Pct"
+          },
+          "firmware_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firmware Version"
+          },
+          "load_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load 1M"
+          },
+          "memory_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Pct"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "nvram_total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nvram Total Bytes"
+          },
+          "nvram_used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nvram Used Bytes"
+          },
+          "observed_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Ip"
+          },
+          "temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature C"
+          },
+          "uptime_display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Display"
+          }
+        },
+        "title": "SystemObservation",
+        "type": "object"
+      },
+      "TelemetryPoint": {
+        "description": "Single numeric telemetry point (raw sample or 5-min min/avg/max rollup).",
+        "properties": {
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "ts",
+          "value"
+        ],
+        "title": "TelemetryPoint",
+        "type": "object"
+      },
+      "TelemetrySeriesResponse": {
+        "description": "Time-series response backing device sparklines and charts.",
+        "properties": {
+          "hours": {
+            "title": "Hours",
+            "type": "integer"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "resolution": {
+            "enum": [
+              "raw",
+              "5m"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role_id",
+          "metric",
+          "resolution",
+          "hours",
+          "points"
+        ],
+        "title": "TelemetrySeriesResponse",
+        "type": "object"
+      },
+      "TransportClass": {
+        "enum": [
+          "local_api",
+          "local_rpc",
+          "local_ssh",
+          "local_polling",
+          "snmp_readonly",
+          "icmp_probe",
+          "cloud_api",
+          "experimental_scraper",
+          "passive"
+        ],
+        "title": "TransportClass",
+        "type": "string"
+      },
+      "TwinDeviceView": {
+        "description": "Device spec enriched with server-computed topology & power graph metadata.",
+        "properties": {
+          "credentials_configured": {
+            "default": false,
+            "title": "Credentials Configured",
+            "type": "boolean"
+          },
+          "critical_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Critical Tags",
+            "type": "array"
+          },
+          "domain": {
+            "default": "it",
+            "enum": [
+              "it",
+              "av_conventional",
+              "av_milan",
+              "wan",
+              "power"
+            ],
+            "title": "Domain",
+            "type": "string"
+          },
+          "downstream_role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Downstream Role Ids",
+            "type": "array"
+          },
+          "driver_name": {
+            "default": "passive",
+            "title": "Driver Name",
+            "type": "string"
+          },
+          "driver_options": {
+            "additionalProperties": true,
+            "title": "Driver Options",
+            "type": "object"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/DeviceIdentity"
+          },
+          "location": {
+            "default": "main",
+            "title": "Location",
+            "type": "string"
+          },
+          "managed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managed By"
+          },
+          "management_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Management Ip"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "operating_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operating Mode"
+          },
+          "role": {
+            "$ref": "#/components/schemas/DeviceRole"
+          },
+          "ups_protected": {
+            "default": false,
+            "title": "Ups Protected",
+            "type": "boolean"
+          },
+          "upstream_role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Upstream Role Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity",
+          "role"
+        ],
+        "title": "TwinDeviceView",
+        "type": "object"
+      },
+      "TwinSnapshotResponse": {
+        "description": "Complete, secret-safe Digital Twin snapshot with freshness metadata.",
+        "properties": {
+          "active_issues": {
+            "items": {
+              "$ref": "#/components/schemas/PluginIssue"
+            },
+            "title": "Active Issues",
+            "type": "array"
+          },
+          "burst_mode": {
+            "default": false,
+            "title": "Burst Mode",
+            "type": "boolean"
+          },
+          "burst_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Burst Until"
+          },
+          "capabilities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CapabilityProfile"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/TwinDeviceView"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "discovery_in_progress": {
+            "default": false,
+            "title": "Discovery In Progress",
+            "type": "boolean"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "initial_poll_complete": {
+            "default": false,
+            "title": "Initial Poll Complete",
+            "type": "boolean"
+          },
+          "last_discovery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Discovery At"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/LinkSpec"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "observations": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DeviceObservation"
+            },
+            "title": "Observations",
+            "type": "object"
+          },
+          "poll_interval_seconds": {
+            "default": 30,
+            "title": "Poll Interval Seconds",
+            "type": "integer"
+          },
+          "power_links": {
+            "items": {
+              "$ref": "#/components/schemas/PowerLinkSpec"
+            },
+            "title": "Power Links",
+            "type": "array"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "site": {
+            "$ref": "#/components/schemas/SiteMetadata"
+          }
+        },
+        "required": [
+          "site",
+          "devices",
+          "links",
+          "power_links",
+          "observations",
+          "capabilities"
+        ],
+        "title": "TwinSnapshotResponse",
+        "type": "object"
+      },
+      "UplinkObservation": {
+        "description": "Normalized live upstream connection state observed on a device.",
+        "properties": {
+          "link_speed_mbps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Speed Mbps"
+          },
+          "parent_mac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Mac"
+          },
+          "parent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Name"
+          },
+          "parent_port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Port"
+          },
+          "parent_role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Role Id"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          }
+        },
+        "title": "UplinkObservation",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "WhatIfUpgrade": {
+        "description": "Actionable upgrade/reconfiguration suggestion showing unlocked capabilities.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "target_role_id": {
+            "title": "Target Role Id",
+            "type": "string"
+          },
+          "unlocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unlocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "target_role_id",
+          "action"
+        ],
+        "title": "WhatIfUpgrade",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "network-orchestrator",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/bottlenecks": {
+      "get": {
+        "operationId": "bottlenecks_api_v1_bottlenecks_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BottleneckFinding"
+                  },
+                  "title": "Response Bottlenecks Api V1 Bottlenecks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Bottlenecks"
+      }
+    },
+    "/api/v1/clients": {
+      "get": {
+        "operationId": "clients_api_v1_clients_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ObservedClient"
+                  },
+                  "title": "Response Clients Api V1 Clients Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Clients"
+      }
+    },
+    "/api/v1/devices/{role_id}": {
+      "get": {
+        "operationId": "device_detail_api_v1_devices__role_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role_id",
+            "required": true,
+            "schema": {
+              "title": "Role Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "maximum": 2160,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Device Detail"
+      }
+    },
+    "/api/v1/diagnostics/burst": {
+      "post": {
+        "operationId": "toggle_burst_api_v1_diagnostics_burst_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "duration_seconds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 3600,
+                  "minimum": 10,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Duration Seconds"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BurstStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Toggle Burst"
+      },
+      "put": {
+        "operationId": "set_burst_api_v1_diagnostics_burst_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BurstModeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BurstStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Burst"
+      }
+    },
+    "/api/v1/diagnostics/export-fixture/{incident_id}": {
+      "get": {
+        "operationId": "export_fixture_api_v1_diagnostics_export_fixture__incident_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FixtureExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Fixture"
+      }
+    },
+    "/api/v1/discovery": {
+      "get": {
+        "operationId": "discovery_api_v1_discovery_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discovery"
+      }
+    },
+    "/api/v1/discovery/scan": {
+      "post": {
+        "operationId": "discovery_scan_api_v1_discovery_scan_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discovery Scan"
+      }
+    },
+    "/api/v1/incidents": {
+      "get": {
+        "operationId": "incidents_api_v1_incidents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "maximum": 2160,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IncidentEvent"
+                  },
+                  "title": "Response Incidents Api V1 Incidents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Incidents"
+      }
+    },
+    "/api/v1/incidents/{incident_id}/snapshot": {
+      "get": {
+        "operationId": "incident_snapshot_api_v1_incidents__incident_id__snapshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FaultSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Incident Snapshot"
+      }
+    },
+    "/api/v1/issues": {
+      "get": {
+        "operationId": "issues_api_v1_issues_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginIssue"
+                  },
+                  "title": "Response Issues Api V1 Issues Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Issues"
+      }
+    },
+    "/api/v1/plugins": {
+      "get": {
+        "operationId": "plugins_api_v1_plugins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginDescriptor"
+                  },
+                  "title": "Response Plugins Api V1 Plugins Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Plugins"
+      }
+    },
+    "/api/v1/summary": {
+      "get": {
+        "operationId": "summary_api_v1_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "maximum": 2160,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SinceLastVisitSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summary"
+      }
+    },
+    "/api/v1/telemetry": {
+      "get": {
+        "operationId": "telemetry_api_v1_telemetry_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "role_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Role Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metric",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Metric",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 2160,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "raw",
+                "5m"
+              ],
+              "title": "Resolution",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySeriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Telemetry"
+      }
+    },
+    "/api/v1/twin": {
+      "get": {
+        "operationId": "twin_api_v1_twin_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Twin"
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Healthz"
+      }
+    },
+    "/mcp": {
+      "post": {
+        "description": "Tailscale + Bearer-token guarded Read-Only MCP JSON-RPC 2.0 endpoint.",
+        "operationId": "mcp_endpoint_mcp_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Mcp Endpoint Mcp Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Mcp Endpoint"
+      }
+    }
+  }
+}

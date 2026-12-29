@@ -51,6 +51,19 @@ from .schemas import (
 )
 
 
+def _resolve_ui_dist_dir(configured: Path | None) -> Path | None:
+    """Resolve prebuilt React SPA directory (explicit config -> /opt/netorch/ui-dist -> repo ui/dist)."""
+    if configured is not None:
+        return configured if (configured / "index.html").is_file() else None
+    for candidate in (
+        Path("/opt/netorch/ui-dist"),
+        Path(__file__).resolve().parents[3] / "ui" / "dist",
+    ):
+        if (candidate / "index.html").is_file():
+            return candidate
+    return None
+
+
 def _detect_git_sha() -> str:
     env_sha = os.environ.get("NETORCH_GIT_SHA")
     if env_sha:
@@ -592,8 +605,8 @@ def create_app(
     ) -> BurstStatusResponse:
         return service.toggle_burst_mode(duration_seconds=duration_seconds)
 
-    # Serve prebuilt React SPA when NETORCH_UI_DIST_DIR is present, else fallback dashboard
-    ui_dir = cfg.ui_dist_dir
+    # Serve prebuilt React SPA when available, else fallback dashboard
+    ui_dir = _resolve_ui_dist_dir(cfg.ui_dist_dir)
     index_file = (ui_dir / "index.html") if ui_dir else None
     if ui_dir and index_file and index_file.is_file():
         assets_dir = ui_dir / "assets"

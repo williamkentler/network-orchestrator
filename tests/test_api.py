@@ -15,6 +15,7 @@ def test_fastapi_endpoints_and_burst_controls(tmp_path: Path) -> None:
     settings = AppSettings(
         site_dir=Path("./examples/campus-site"),
         data_dir=tmp_path / "data",
+        ui_dist_dir=tmp_path / "no-ui-dist",
         read_only=True,
     )
     app = create_app(settings, start_background_loops=False)
@@ -168,3 +169,37 @@ def test_mcp_bind_host_safety_guard() -> None:
     assert is_safe_mcp_bind_host("100.88.12.34") is True  # Tailscale CGNAT
     assert is_safe_mcp_bind_host("0.0.0.0") is False
     assert is_safe_mcp_bind_host("10.10.0.10") is False
+
+
+def test_spa_static_serving_and_deep_link_fallback(tmp_path: Path) -> None:
+    ui_dir = tmp_path / "ui-dist"
+    assets = ui_dir / "assets"
+    assets.mkdir(parents=True)
+    (ui_dir / "index.html").write_text("<!doctype html><div id='root'>SPA</div>", encoding="utf-8")
+    (assets / "bundle.js").write_text("console.log('ok');", encoding="utf-8")
+
+    settings = AppSettings(
+        site_dir=Path("./examples/campus-site"),
+        data_dir=tmp_path / "data",
+        ui_dist_dir=ui_dir,
+        read_only=True,
+    )
+    app = create_app(settings, start_background_loops=False)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        r_root = client.get("/")
+        assert r_root.status_code == 200
+        assert "<div id='root'>SPA</div>" in r_root.text
+
+        # Deep-linked React Router paths serve index.html
+        r_deep = client.get("/devices/wan-gateway")
+        assert r_deep.status_code == 200
+        assert "<div id='root'>SPA</div>" in r_deep.text
+
+        # Static assets serve directly
+        r_asset = client.get("/assets/bundle.js")
+        assert r_asset.status_code == 200
+        assert "console.log('ok');" in r_asset.text
+
+        # Unknown /api/* paths must still return 404 JSON, never index.html
+        r_missing_api = client.get("/api/v1/does-not-exist")
+        assert r_missing_api.status_code == 404

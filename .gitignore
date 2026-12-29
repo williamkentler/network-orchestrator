@@ -35,6 +35,10 @@ data/
 *.db-wal
 *.db-shm
 
+# Frontend dependencies & built static bundles (built in CI as ui-dist.tar.gz)
+ui/node_modules/
+ui/dist/
+
 # OS & Editor artifacts
 .DS_Store
 Thumbs.db

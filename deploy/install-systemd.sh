@@ -32,6 +32,18 @@ echo "[netorch-install] Creating virtualenv at ${VENV_DIR}..."
 "${VENV_DIR}/bin/pip" install --upgrade pip
 "${VENV_DIR}/bin/pip" install -e "${APP_REPO_DIR}[mcp]"
 
+UI_DIST_DIR="${UI_DIST_DIR:-${INSTALL_DIR}/ui-dist}"
+UI_BUNDLE_URL="${UI_BUNDLE_URL:-https://github.com/williamkentler/network-orchestrator/releases/download/ui-latest/ui-dist.tar.gz}"
+echo "[netorch-install] Fetching prebuilt Web UI bundle (zero-Node Pi install)..."
+UI_TMP="$(mktemp -d)"
+if curl -fsSL --max-time 30 "$UI_BUNDLE_URL" -o "${UI_TMP}/ui-dist.tar.gz" 2>/dev/null; then
+  mkdir -p "$UI_DIST_DIR"
+  tar -xzf "${UI_TMP}/ui-dist.tar.gz" -C "$UI_DIST_DIR" || echo "[netorch-install] Warning: failed to extract UI bundle; built-in fallback dashboard will be used."
+else
+  echo "[netorch-install] Note: UI bundle not available yet; built-in fallback dashboard will be used."
+fi
+rm -rf "$UI_TMP"
+
 echo "[netorch-install] Installing systemd unit (/etc/systemd/system/netorch.service)..."
 sed "s|NETORCH_USER|${RUN_USER}|g" "${APP_REPO_DIR}/deploy/systemd/netorch.service" \
   | sudo tee /etc/systemd/system/netorch.service >/dev/null
