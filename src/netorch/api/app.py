@@ -2,16 +2,37 @@
 
 from __future__ import annotations
 
+import os
+import secrets
+import subprocess
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
 from .. import __version__
 from ..config import AppSettings, load_site_bundle
 from ..engine import OrchestratorCoordinator
+from ..mcp_server import dispatch_mcp_jsonrpc, is_allowed_mcp_client
 from ..storage import FlightRecorder
+
+
+def _detect_git_sha() -> str:
+    env_sha = os.environ.get("NETORCH_GIT_SHA")
+    if env_sha:
+        return env_sha[:8]
+    repo_root = Path(__file__).resolve().parents[3]
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        return out.decode("utf-8").strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
 
 _DASHBOARD_HTML = """<!doctype html>
 <html lang="en">
@@ -114,6 +135,7 @@ def create_app(
     bundle = load_site_bundle(cfg.site_dir)
     recorder = FlightRecorder(cfg.data_dir)
     coordinator = OrchestratorCoordinator(bundle, recorder, cfg)
+    git_sha = _detect_git_sha()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -146,10 +168,37 @@ def create_app(
         return {
             "status": "ok",
             "version": __version__,
+            "git_sha": git_sha,
             "site_id": bundle.site.site_id,
             "read_only": cfg.read_only,
             "burst_mode": coordinator.burst_mode_active,
         }
+
+    @app.post("/mcp")
+    async def mcp_endpoint(request: Request) -> dict[str, Any]:
+        """Tailscale + Bearer-token guarded Read-Only MCP JSON-RPC 2.0 endpoint."""
+        client_host = request.client.host if request.client else None
+        if not is_allowed_mcp_client(client_host):
+            raise HTTPException(
+                status_code=403,
+                detail="MCP endpoint only accepts loopback or Tailscale (100.64.0.0/10) clients.",
+            )
+
+        expected_token = cfg.mcp_bearer_token
+        if expected_token:
+            auth = request.headers.get("authorization", "")
+            prefix = "Bearer "
+            supplied = auth[len(prefix) :] if auth.startswith(prefix) else ""
+            if not secrets.compare_digest(supplied, expected_token):
+                raise HTTPException(status_code=401, detail="Invalid or missing MCP bearer token.")
+        elif client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(
+                status_code=503,
+                detail="NETORCH_MCP_BEARER_TOKEN must be configured for remote Tailscale MCP access.",
+            )
+
+        body = await request.json()
+        return await dispatch_mcp_jsonrpc(body, coordinator)
 
     @app.get("/api/v1/summary")
     async def summary(hours: int = Query(default=168, ge=1, le=2160)) -> dict[str, Any]:
