@@ -7,15 +7,16 @@ APP_REPO_DIR="${APP_REPO_DIR:-${INSTALL_DIR}/app}"
 ENV_FILE="${ENV_FILE:-${INSTALL_DIR}/site.env}"
 VENV_DIR="${VENV_DIR:-${INSTALL_DIR}/venv}"
 
-if [[ -f "$ENV_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$ENV_FILE" || true
-  set +a
-fi
+# Safely read specific keys from site.env without `source`ing unquoted values with spaces
+read_env_key() {
+  local key="$1"
+  [[ -f "$ENV_FILE" ]] || return 0
+  grep -E "^${key}=" "$ENV_FILE" | tail -n1 | cut -d'=' -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+}
 
-SITE_REPO_DIR="${SITE_REPO_DIR:-}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${NETORCH_PORT:-8080}/healthz}"
+SITE_REPO_DIR="${SITE_REPO_DIR:-$(read_env_key SITE_REPO_DIR)}"
+NETORCH_PORT_VAL="${NETORCH_PORT:-$(read_env_key NETORCH_PORT)}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${NETORCH_PORT_VAL:-8080}/healthz}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-30}"
 
 PREV_SHA="$(git -C "$APP_REPO_DIR" rev-parse HEAD)"

@@ -117,28 +117,34 @@ fi
 "${VENV_DIR}/bin/pip" install -e "${APP_REPO_DIR}[mcp]"
 
 echo "[4/6] Configuring site directory and ${ENV_FILE}..."
-# Load previous values as defaults if re-running installer
-if [[ -f "$ENV_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$ENV_FILE" || true
-  set +a
-fi
+# Load previous values as defaults safely without failing on unquoted values with spaces
+read_env_key() {
+  local key="$1"
+  [[ -f "$ENV_FILE" ]] || return 0
+  grep -E "^${key}=" "$ENV_FILE" | tail -n1 | cut -d'=' -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+}
 
 TS_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
-DEFAULT_SITE_REPO_DIR="${SITE_REPO_DIR:-/opt/netorch/site-repo}"
-DEFAULT_SITE_DIR="${NETORCH_SITE_DIR:-${APP_REPO_DIR}/examples/campus-site}"
-DEFAULT_PORT="${NETORCH_PORT:-8080}"
-DEFAULT_OMADA_URL="${OMADA_BASE_URL:-https://127.0.0.1:8043}"
-DEFAULT_OMADA_ID="${OMADA_OMADAC_ID:-}"
-DEFAULT_OMADA_SITE_NAME="${OMADA_SITE_NAME:-Default}"
-DEFAULT_OMADA_CLIENT_ID="${OMADA_CLIENT_ID:-}"
-DEFAULT_OMADA_CLIENT_SECRET="${OMADA_CLIENT_SECRET:-}"
-DEFAULT_HEARTBEAT_URL="${NETORCH_HEARTBEAT_URL:-}"
-DEFAULT_MCP_HOST="${NETORCH_MCP_BIND_HOST:-${TS_IP:-127.0.0.1}}"
-DEFAULT_MCP_TOKEN="${NETORCH_MCP_BEARER_TOKEN:-$(python3 -c 'import secrets; print(secrets.token_hex(24))')}"
+DEFAULT_SITE_REPO_DIR="$(read_env_key SITE_REPO_DIR)"
+DEFAULT_SITE_REPO_DIR="${DEFAULT_SITE_REPO_DIR:-/opt/netorch/site-repo}"
+DEFAULT_SITE_DIR="$(read_env_key NETORCH_SITE_DIR)"
+DEFAULT_SITE_DIR="${DEFAULT_SITE_DIR:-${APP_REPO_DIR}/examples/campus-site}"
+DEFAULT_PORT="$(read_env_key NETORCH_PORT)"
+DEFAULT_PORT="${DEFAULT_PORT:-8080}"
+DEFAULT_OMADA_URL="$(read_env_key OMADA_BASE_URL)"
+DEFAULT_OMADA_URL="${DEFAULT_OMADA_URL:-https://127.0.0.1:8043}"
+DEFAULT_OMADA_ID="$(read_env_key OMADA_OMADAC_ID)"
+DEFAULT_OMADA_SITE_NAME="$(read_env_key OMADA_SITE_NAME)"
+DEFAULT_OMADA_SITE_NAME="${DEFAULT_OMADA_SITE_NAME:-Default}"
+DEFAULT_OMADA_CLIENT_ID="$(read_env_key OMADA_CLIENT_ID)"
+DEFAULT_OMADA_CLIENT_SECRET="$(read_env_key OMADA_CLIENT_SECRET)"
+DEFAULT_HEARTBEAT_URL="$(read_env_key NETORCH_HEARTBEAT_URL)"
+DEFAULT_MCP_HOST="$(read_env_key NETORCH_MCP_BIND_HOST)"
+DEFAULT_MCP_HOST="${DEFAULT_MCP_HOST:-${TS_IP:-127.0.0.1}}"
+DEFAULT_MCP_TOKEN="$(read_env_key NETORCH_MCP_BEARER_TOKEN)"
+DEFAULT_MCP_TOKEN="${DEFAULT_MCP_TOKEN:-$(python3 -c 'import secrets; print(secrets.token_hex(24))')}"
 
-SITE_REPO_DIR_VAL="${SITE_REPO_DIR:-}"
+SITE_REPO_DIR_VAL="$(read_env_key SITE_REPO_DIR)"
 SITE_DIR_VAL="$DEFAULT_SITE_DIR"
 
 if [[ "$HAS_TTY" -eq 1 ]]; then

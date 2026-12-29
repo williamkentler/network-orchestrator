@@ -21,6 +21,7 @@ from ..models import (
 )
 from ..storage import FlightRecorder
 from .bottleneck import BottleneckEngine
+from .discovery import DiscoveredDevice, DiscoveryEngine
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ class OrchestratorCoordinator:
         self.recorder = recorder
         self.settings = settings
         self.bottleneck_engine = BottleneckEngine(bundle)
+        self.discovery_engine = DiscoveryEngine(bundle)
 
         if registry is None:
             registry = DriverRegistry()
@@ -49,6 +51,7 @@ class OrchestratorCoordinator:
 
         self._burst_until: datetime | None = None
         self._last_heartbeat_at: datetime | None = None
+        self._last_discovery_at: datetime | None = None
         self._poll_task: asyncio.Task[None] | None = None
         self._flush_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -162,7 +165,31 @@ class OrchestratorCoordinator:
             self._detect_anomalies(prev, obs, down_roles)
 
         await self._maybe_push_heartbeat()
+        await self._maybe_run_discovery()
         return all_obs
+
+    async def run_discovery(self, *, probe_banners: bool = True) -> list[DiscoveredDevice]:
+        """Run LAN/controller discovery and refresh cached discovered devices."""
+        results = await self.discovery_engine.discover(
+            self.active_clients(),
+            include_arp=True,
+            probe_unmodeled_banners=probe_banners,
+        )
+        self._last_discovery_at = datetime.now(UTC)
+        return results
+
+    async def _maybe_run_discovery(self) -> None:
+        """Refresh discovery on startup and every 5 minutes (low Pi overhead)."""
+        now = datetime.now(UTC)
+        if (
+            self._last_discovery_at is not None
+            and (now - self._last_discovery_at).total_seconds() < 300
+        ):
+            return
+        try:
+            await self.run_discovery(probe_banners=True)
+        except Exception:
+            logger.exception("Discovery refresh failed")
 
     async def _maybe_push_heartbeat(self) -> None:
         """Ping external dead-man's-switch URL (e.g. Healthchecks.io) if configured."""

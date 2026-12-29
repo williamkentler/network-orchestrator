@@ -25,6 +25,11 @@ def test_fastapi_endpoints_and_burst_toggle(tmp_path: Path) -> None:
         r_ui = client.get("/")
         assert r_ui.status_code == 200
         assert "network-orchestrator" in r_ui.text
+        assert 'id="netmap"' in r_ui.text
+
+        r_disc = client.get("/api/v1/discovery")
+        assert r_disc.status_code == 200
+        assert "unmodeled_count" in r_disc.json()
 
         r_bn = client.get("/api/v1/bottlenecks")
         assert r_bn.status_code == 200

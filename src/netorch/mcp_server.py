@@ -61,6 +61,14 @@ MCP_TOOL_SPECS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "get_discovered_devices",
+        "description": "List discovered LAN devices (controller clients + local ARP + OUI vendor + HTTP/SNMP banners), highlighting unmodeled/mystery devices.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"refresh": {"type": "boolean", "default": False}},
+        },
+    },
+    {
         "name": "get_recent_incidents",
         "description": "List recent black-box flight-recorder incidents (outages, uptime resets, power events).",
         "inputSchema": {
@@ -134,6 +142,15 @@ async def dispatch_mcp_jsonrpc(
             }
         elif tool_name == "get_active_clients":
             data = coordinator.active_clients()
+        elif tool_name == "get_discovered_devices":
+            if bool(args.get("refresh", False)):
+                await coordinator.run_discovery(probe_banners=True)
+            items = coordinator.discovery_engine.last_results
+            data = {
+                "total": len(items),
+                "unmodeled_count": sum(1 for d in items if not d.is_modeled),
+                "devices": [d.model_dump(mode="json") for d in items],
+            }
         elif tool_name == "get_recent_incidents":
             data = [
                 i.model_dump(mode="json")
